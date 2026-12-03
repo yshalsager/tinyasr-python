@@ -1,0 +1,60 @@
+name: Python wheels
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheel:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            wheel-platform: manylinux_2_28_x86_64
+          - os: macos-15
+            wheel-platform: macosx_14_0_arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3.6.3
+      - name: Check package versions and tag
+        run: |
+          mise exec -- python - <<'PY'
+          import os
+          import tomllib
+          from pathlib import Path
+          python = tomllib.loads(Path('pyproject.toml').read_text())['project']['version']
+          rust = tomllib.loads(Path('bindings/python/Cargo.toml').read_text())['package']['version']
+          assert python == rust, 'pyproject.toml and binding Cargo.toml versions must match'
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              print(f'TINYASR_VERSION={python}', file=f)
+          if os.environ['GITHUB_REF_TYPE'] == 'tag':
+              assert os.environ['GITHUB_REF_NAME'] == f'v{python}', 'tag must match package version'
+          PY
+      - name: Build audited Linux wheel from the sdist
+        if: runner.os == 'Linux'
+        run: |
+          mise run sdist
+          mise run linux-wheel
+      - name: Build macOS arm64 wheel from the sdist
+        if: runner.os == 'macOS'
+        run: |
+          test "$(uname -m)" = arm64
+          mise run build
+      - name: Test installed wheels outside the checkout
+        env:
+          WHEEL_PLATFORM: ${{ matrix.wheel-platform }}
+        run: |
+          wheel="dist/tinyasr-${TINYASR_VERSION}-cp312-abi3-${WHEEL_PLATFORM}.whl"
+          mise install python@3.14.7
+          mise exec -- bash scripts/test-wheel.sh "$(mise where python)/bin/python" "$wheel"
+          mise exec -- bash scripts/test-wheel.sh "$(mise where python@3.14.7)/bin/python" "$wheel"

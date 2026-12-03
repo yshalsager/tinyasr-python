@@ -28,6 +28,7 @@ include = [
     { path = 'vendor/tinyasr/.upstream-revision', format = 'sdist' },
     { path = 'scripts/**/*', format = 'sdist' },
     { path = 'tests/**/*', format = 'sdist' },
+    { path = 'docs/release.md', format = 'sdist' },
 ]
 exclude = ['**/__pycache__/**', '**/*.pyc']
 

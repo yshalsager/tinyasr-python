@@ -37,8 +37,11 @@ mise install
 mise run dev
 mise run test
 mise run sdist
+mise run linux-wheel  # requires Docker; builds from dist/*.tar.gz with audit enabled
 ```
 
 On the first development or packaging run, mise fetches the pinned TinyASR commit over HTTPS and extracts the Rust source into the ignored `vendor/tinyasr/` directory. Run `mise run fetch-upstream` first if invoking Cargo or uv directly from a fresh checkout. The release sdist contains that source and its [notices](NOTICE.md), but not the model files or web app. Building from the sdist needs the ordinary build dependencies, not an upstream clone.
 
-`mise run build` uses uv for a source distribution and a local wheel rebuilt from it. The lockfiles pin Rust and Python dependencies.
+`mise run build` uses uv for a source distribution and a local wheel rebuilt from it. The Linux release wheel instead uses the pinned manylinux container. The lockfiles pin Rust and Python dependencies.
+
+CI follows Boko's artifact-first approach: check tag versions, build from the sdist, then test the exact wheels in fresh uv environments on two CPython versions. See [release steps](docs/release.md) for the manual release gate; no publishing workflow is enabled.

@@ -37,3 +37,7 @@ bash scripts/fetch-upstream.sh --verify
 export CARGO_ENCODED_RUSTFLAGS="$(printf -- '--remap-path-prefix=%s=/build/home\037--remap-path-prefix=%s=/build/source\037--remap-path-prefix=%s=/build/tmp' "$HOME" "$PWD" "${TMPDIR:-/tmp}")"
 uv build --no-sources
 '''
+
+[tasks.linux-wheel]
+description = 'Build and audit the Linux release wheel from the sdist'
+run = 'bash scripts/manylinux.sh'
