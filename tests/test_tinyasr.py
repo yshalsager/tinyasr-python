@@ -18,9 +18,9 @@ from tinyasr import Model, Piece, Result, Word, _audio, _models
 FIXTURE = Path(__file__).parent / 'fixtures' / 'arabic.wav'
 
 
-def cli(*args, env=None):
+def cli(*args, env=None, command='transcribe'):
     return subprocess.run(
-        [str(Path(sys.executable).with_name('tinyasr')), 'transcribe', *map(str, args)],
+        [str(Path(sys.executable).with_name('tinyasr')), command, *map(str, args)],
         capture_output=True, text=True, env=env, timeout=30,
     )
 
@@ -39,6 +39,16 @@ def transcode(path, codec):
 
 
 class LocalTests(unittest.TestCase):
+    def test_model_catalog(self):
+        output = cli(command='models')
+        self.assertEqual(output.returncode, 0, output.stderr)
+        header, *rows = [line.split('\t') for line in output.stdout.splitlines()]
+        self.assertEqual(header, ['ID', 'FORMAT', 'VERSION', 'SHA256'])
+        models = {name: (fmt, version, digest) for name, fmt, version, digest in rows}
+        self.assertEqual(set(models), set(_models.ASSETS))
+        self.assertEqual(models['ar'], ('TZF7', '-', _models.ASSETS['ar']['sha256']))
+        self.assertEqual(models['silero_vad'], ('ONNX', '6.3', _models.ASSETS['silero_vad']['sha256']))
+
     def test_join(self):
         result = Result((Piece('zh', (Word('你好', 0, 1, False), Word('。', 1, 2, True))),))
         self.assertEqual(result.text, '你好。')
@@ -187,6 +197,8 @@ class InstalledSmoke(unittest.TestCase):
                 with patch.object(_models, 'build_opener', side_effect=AssertionError('unexpected network')):
                     cached = Model('ar', offline=True)
                     recognizer = _models._cached('ar', True)
+                    with gzip.open(recognizer, 'rb') as f:
+                        self.assertEqual(f.read(4).decode('ascii'), _models.ASSETS['ar']['format'])
                     vad = root / 'vad.onnx'
                     vad.write_bytes(gzip.decompress(_models._cached('silero_vad', True).read_bytes()))
                 wav = cached.transcribe(FIXTURE)

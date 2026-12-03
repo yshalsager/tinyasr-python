@@ -13,6 +13,8 @@ tinyasr transcribe lecture.mp3 --model ar --json
 tinyasr transcribe lecture.m4a --model ar --offline
 ```
 
+Run `tinyasr models` to list the pinned recognizers and shared Silero VAD without downloading anything. `TZF7` and similar labels are file formats, not versions of the trained weights. The SHA-256 identifies the exact compressed file; the version column shows an upstream version when known.
+
 Without `--json`, the CLI writes plain text. JSON is one document with `text` and `pieces`; each piece has a language and timed `words` (`text`, `start`, `end`, `join`). Times are seconds relative to the first audio sample. Files with detected corruption or discontinuous audio timestamps are rejected rather than returning partial text or misleading times. Silent recordings succeed with empty text and pieces. See `tinyasr transcribe --help` for IDs and options.
 
 ```python
