@@ -1,0 +1,46 @@
+[build-system]
+requires = ['maturin==1.16.0']
+build-backend = 'maturin'
+
+[project]
+name = 'tinyasr'
+version = '0.1.0'
+description = 'Local speech recognition with TinyASR'
+readme = 'README.md'
+requires-python = '>=3.12'
+license = 'GPL-3.0-or-later'
+license-files = ['LICENSE', 'LICENSE-SILERO', 'NOTICE.md']
+dependencies = ['av>=19.0.2,<20', 'platformdirs>=4,<5']
+classifiers = ['Programming Language :: Python :: Implementation :: CPython']
+
+[project.scripts]
+tinyasr = 'tinyasr.cli:main'
+
+[tool.maturin]
+manifest-path = 'bindings/python/Cargo.toml'
+python-source = 'python'
+module-name = 'tinyasr._native'
+locked = true
+strip = true
+include = [
+    { path = 'uv.lock', format = 'sdist' },
+    { path = 'mise.toml', format = 'sdist' },
+    { path = 'vendor/tinyasr/.upstream-revision', format = 'sdist' },
+    { path = 'scripts/**/*', format = 'sdist' },
+]
+exclude = ['**/__pycache__/**', '**/*.pyc']
+
+[tool.maturin.sbom]
+# Cargo.lock records Rust dependencies; maturin's generated Rust SBOM embeds absolute file URLs.
+rust = false
+
+[tool.maturin.target.aarch64-apple-darwin]
+macos-deployment-target = '14.0'
+
+[tool.uv]
+cache-keys = [
+    { file = 'pyproject.toml' }, { file = 'README.md' }, { file = 'NOTICE.md' },
+    { file = 'LICENSE*' }, { file = 'bindings/python/Cargo.*' },
+    { file = 'bindings/python/src/**/*.rs' }, { file = 'vendor/tinyasr/**/*' },
+    { file = 'python/tinyasr/models.json' },
+]

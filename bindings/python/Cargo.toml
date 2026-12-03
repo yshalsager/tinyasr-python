@@ -1,0 +1,19 @@
+[package]
+name = "tinyasr-python"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "=0.30.1", features = ["abi3-py312", "extension-module"] }
+tinyasr = { path = "../../vendor/tinyasr" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

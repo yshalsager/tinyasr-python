@@ -1,0 +1,10 @@
+/.venv/
+/.verify/
+/dist/
+/vendor/tinyasr/
+/vendor/.tinyasr.*/
+/target/
+**/target/
+__pycache__/
+*.py[cod]
+*.so
