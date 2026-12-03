@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 import wave
+from fractions import Fraction
 from pathlib import Path
 from unittest.mock import patch
 
@@ -105,6 +106,41 @@ class LocalTests(unittest.TestCase):
                         _audio.decode(path)
                 else:
                     self.assertEqual(_audio.decode(path), _audio.decode(FIXTURE))
+
+    def test_ogg_opus_timestamp_jitter(self):
+        def make_opus(path, shift):
+            with av.open(str(path), 'w', options={'page_duration': '20000'}) as dest:
+                stream = dest.add_stream('libopus', rate=48_000)
+                stream.layout = 'mono'
+
+                def mux(packets):
+                    for packet in packets:
+                        if packet.pts >= 8 * 960:
+                            packet.pts += shift
+                            packet.dts += shift
+                        dest.mux(packet)
+
+                for i in range(20):
+                    frame = av.AudioFrame('s16', 'mono', 960)
+                    frame.sample_rate = 48_000
+                    frame.time_base = Fraction(1, 48_000)
+                    frame.pts = 960 * i
+                    frame.planes[0].update(bytes(960 * 2))
+                    mux(stream.encode(frame))
+                mux(stream.encode(None))
+
+        with tempfile.TemporaryDirectory() as directory:
+            regular = Path(directory) / 'regular.ogg'
+            jitter = Path(directory) / 'jitter.ogg'
+            gap = Path(directory) / 'gap.ogg'
+            make_opus(regular, 0)
+            make_opus(jitter, -648)  # 13.5 ms, including across the short final frame
+            make_opus(gap, 1440)  # 30 ms, larger than an Opus frame
+            expected = _audio.decode(regular)
+            self.assertEqual(len(expected), 6400 * 4)
+            self.assertEqual(_audio.decode(jitter), expected)
+            with self.assertRaisesRegex(ValueError, 'discontinuous audio timestamps'):
+                _audio.decode(gap)
 
     def test_invalid_threads_without_loading(self):
         for threads in (0, 65, 2**64, 1.5):
