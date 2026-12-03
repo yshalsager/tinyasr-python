@@ -42,10 +42,21 @@ Reuse a `Model` to transcribe more files without reloading it. Set `language` to
 
 The first time you load a model by ID, TinyASR downloads the selected recognizer and shared Silero voice activity model. Later runs reuse the checksum-verified cache. `tinyasr models` lists the pinned files without downloading them. Labels such as `TZF7` describe the file format, not the version of the trained weights. The SHA-256 identifies the exact compressed file.
 
-Use `--offline` (or `offline=True` in Python) to prevent downloads. To run without a cache, pass both local files, raw or gzip-compressed. Only use trusted local model files.
+Use `--offline` on the command line or `offline=True` in Python to prevent downloads. If you use a model ID, both files must already be in the verified cache. To skip the cache entirely, pass both local files, raw or gzip-compressed. Only use trusted local model files.
 
 ```sh
 tinyasr transcribe lecture.wav --model ./ar.tzf.gz --vad ./silero_vad.onnx --offline
+```
+
+```python
+from tinyasr import Model
+
+# Use the cache. A missing or corrupt cached file raises FileNotFoundError.
+model = Model('ar', offline=True)
+
+# Or use local files, even if the cache is empty.
+model = Model('./ar.tzf.gz', vad='./silero_vad.onnx', offline=True)
+print(model.transcribe('lecture.wav').text)
 ```
 
 ## Development
