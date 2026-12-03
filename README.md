@@ -10,7 +10,7 @@ Independent Python bindings and a command-line tool for [TinyASR](https://github
 
 Not yet published to PyPI. Use the [development setup](#development) to try it from this checkout.
 
-Once release wheels are available, install the CLI with `uv tool install --python 3.12 --no-build tinyasr` or the library with `pip install --only-binary=:all: tinyasr`. The wheel targets are standard CPython 3.12+ on Linux x86-64 (glibc 2.28+) and macOS arm64 (14+, not yet verified). Wheel installs need neither Rust nor an FFmpeg executable.
+Once release wheels are available, install the CLI with `uv tool install --python 3.12 --no-build tinyasr` or the library with `pip install --only-binary=:all: tinyasr`. Wheels support standard CPython 3.12+ on Linux x86-64 (glibc 2.28+) and macOS arm64 (14+). Both platforms are tested in CI on CPython 3.12 and 3.14. Wheel installs need neither Rust nor an FFmpeg executable.
 
 ## Usage
 
