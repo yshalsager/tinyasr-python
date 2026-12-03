@@ -1,6 +1,6 @@
 # Release checklist
 
-This repository is not configured to publish. The CI workflow borrows the version/tag guard and fresh wheel installs from [boko-python](https://github.com/yshalsager/boko-python/tree/d80c3056792188825a67190460b19f13a9b7bac8), but uses mise and builds the wheels from the sdist rather than the checkout. The Linux script uses Docker directly instead of maturin-action so the same pinned glibc 2.28 container and maturin audit run locally and in CI. The image digest also fixes the builder's bundled uv and auditwheel; host development uses the uv pin in `mise.toml`.
+Publishing is not configured. Build release wheels from the source distribution. Linux builds use the same pinned glibc 2.28 container and portability audit locally and in CI.
 
 1. Check that the release version matches in `pyproject.toml` and `bindings/python/Cargo.toml` and matches the `v<version>` tag. In a clean checkout, run `mise install`, `mise run dev`, `mise run test`, and `mise run sdist`. The mise tasks fetch the pinned upstream source if it is missing. Release builds verify its file contents against the pinned checksum in `scripts/fetch-upstream.sh`.
 2. Inspect `tar -tf dist/*.tar.gz` for both Rust crates, the binding lockfile, `uv.lock`, the Python package and model manifest, build scripts, and licenses/notices. There must be no model blobs, compiled binaries, or checkout dependencies. Build Linux with `mise run linux-wheel`. On an arm64 macOS runner, `mise run build` rebuilds from the sdist for macOS 14.0. Do not release a host-built `linux_x86_64` wheel.
