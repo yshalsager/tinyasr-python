@@ -2,15 +2,30 @@
 
 Independent Python bindings and a command-line tool for [TinyASR](https://github.com/dkaraush/tinyasr), a Rust speech recognition engine. Transcribe local audio with word timestamps. Audio and transcripts stay on your machine.
 
+[![PyPI version](https://img.shields.io/pypi/v/tinyasr.svg)](https://pypi.org/project/tinyasr/)
+[![GitHub release](https://img.shields.io/github/release/yshalsager/tinyasr-python.svg)](https://github.com/yshalsager/tinyasr-python/releases/)
+[![GitHub Downloads](https://img.shields.io/github/downloads/yshalsager/tinyasr-python/total.svg)](https://github.com/yshalsager/tinyasr-python/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/yshalsager/tinyasr-python/python.yml?branch=main)](https://github.com/yshalsager/tinyasr-python/actions/workflows/python.yml)
+
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue)](LICENSE)
 [![GitHub Sponsors](https://img.shields.io/badge/GitHub-Sponsor-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/yshalsager)
 
 ## Installation
 
-Not yet published to PyPI. Use the [development setup](#development) to try it from this checkout.
+Install the CLI:
 
-Once release wheels are available, install the CLI with `uv tool install --python 3.12 --no-build tinyasr` or the library with `pip install --only-binary=:all: tinyasr`. Wheels support standard CPython 3.12+ on Linux x86-64 (glibc 2.28+) and macOS arm64 (14+). Both platforms are tested in CI on CPython 3.12 and 3.14. Wheel installs need neither Rust nor an FFmpeg executable.
+```sh
+uv tool install --python 3.12 --no-build tinyasr
+```
+
+Or install the library in a Python environment:
+
+```sh
+pip install --only-binary=:all: tinyasr
+```
+
+Wheels are also available from [GitHub Releases](https://github.com/yshalsager/tinyasr-python/releases/latest). Wheels support standard CPython 3.12+ on Linux x86-64 (glibc 2.28+) and macOS arm64 (14+). Both platforms are tested in CI on CPython 3.12 and 3.14. Wheel installs need neither Rust nor an FFmpeg executable.
 
 ## Usage
 
