@@ -20,6 +20,7 @@ def decode(path: Path) -> bytes:
             if not container.streams.audio:
                 raise ValueError(f'no audio stream in {path}')
             origin = None
+            sample_time_base = None
             samples = 0
             frame_size = 0
             for packet in container.demux(container.streams.audio[0]):
@@ -29,17 +30,23 @@ def decode(path: Path) -> bytes:
                     if frame.is_corrupt:
                         raise ValueError(f'corrupt audio frame in {path}')
                     frame_size = max(frame_size, frame.samples)
-                    if frame.pts is not None and frame.time_base is not None:
-                        tick = frame.time_base * frame.sample_rate
-                        offset = frame.pts * tick - samples
+                    pts, time_base, rate = frame.pts, frame.time_base, frame.sample_rate
+                    if pts is not None and time_base is not None:
+                        # Most audio clocks land on whole samples; keep that arithmetic in integers.
+                        num, den = time_base.numerator * rate, time_base.denominator
+                        whole, remainder = divmod(num, den)
+                        tick = Fraction(num, den) if remainder else whole
+                        offset = pts * tick - samples
                         if origin is None:
                             origin = offset
                         # Allow timestamp rounding and sub-frame jitter up to 20 ms.
                         # Use the largest frame seen so a short tail doesn't shrink the budget.
-                        tolerance = max(1, tick, min(frame_size - 1, frame.sample_rate // 50))
+                        tolerance = max(1, tick, min(frame_size - 1, rate // 50))
                         if abs(offset - origin) > tolerance:
                             raise ValueError(f'discontinuous audio timestamps in {path}')
-                    frame.time_base = Fraction(1, frame.sample_rate)
+                    if sample_time_base is None or sample_time_base.denominator != rate:
+                        sample_time_base = Fraction(1, rate)
+                    frame.time_base = sample_time_base
                     frame.pts = samples
                     samples += frame.samples
                     append(resampler.resample(frame))
