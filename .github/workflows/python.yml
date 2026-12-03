@@ -4,8 +4,12 @@ on:
   pull_request:
   push:
     branches: [main]
-    tags: ['v[0-9]*']
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release-artifacts:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -58,3 +62,15 @@ jobs:
           mise install python@3.14.7
           mise exec -- bash scripts/test-wheel.sh "$(mise where python)/bin/python" "$wheel"
           mise exec -- bash scripts/test-wheel.sh "$(mise where python@3.14.7)/bin/python" "$wheel"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.release-artifacts
+        with:
+          name: release-wheel-${{ matrix.wheel-platform }}
+          path: dist/tinyasr-${{ env.TINYASR_VERSION }}-cp312-abi3-${{ matrix.wheel-platform }}.whl
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.release-artifacts && runner.os == 'Linux'
+        with:
+          name: release-sdist
+          path: dist/tinyasr-${{ env.TINYASR_VERSION }}.tar.gz
+          if-no-files-found: error
