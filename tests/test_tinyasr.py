@@ -1,0 +1,222 @@
+import gzip
+import hashlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+from unittest.mock import patch
+
+import av
+
+from tinyasr import Model, Piece, Result, Word, _audio, _models
+
+FIXTURE = Path(__file__).parent / 'fixtures' / 'arabic.wav'
+
+
+def cli(*args, env=None):
+    return subprocess.run(
+        [str(Path(sys.executable).with_name('tinyasr')), 'transcribe', *map(str, args)],
+        capture_output=True, text=True, env=env, timeout=30,
+    )
+
+
+def transcode(path, codec):
+    with av.open(str(FIXTURE)) as source, av.open(str(path), 'w') as dest:
+        stream = dest.add_stream(codec, rate=44_100)
+        stream.layout = 'stereo'
+        resampler = av.AudioResampler(format=stream.codec_context.format, layout='stereo', rate=44_100)
+        for frame in source.decode(audio=0):
+            for resampled in resampler.resample(frame):
+                dest.mux(stream.encode(resampled))
+        for resampled in resampler.resample(None):
+            dest.mux(stream.encode(resampled))
+        dest.mux(stream.encode(None))
+
+
+class LocalTests(unittest.TestCase):
+    def test_join(self):
+        result = Result((Piece('zh', (Word('你好', 0, 1, False), Word('。', 1, 2, True))),))
+        self.assertEqual(result.text, '你好。')
+
+    def test_resample_and_flush(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'stereo.wav'
+            with wave.open(str(path), 'wb') as audio:
+                audio.setparams((2, 2, 44_100, 0, 'NONE', 'not compressed'))
+                audio.writeframes(b'\x00' * (44_100 * 4))
+            self.assertEqual(_audio.decode(path), b'\x00' * (16_000 * 4))
+
+    def test_bad_audio(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'bad.wav'
+            path.write_bytes(b'not audio')
+            with self.assertRaisesRegex(ValueError, 'could not decode'):
+                _audio.decode(path)
+            with self.assertRaisesRegex(ValueError, 'not a local audio file'):
+                _audio.decode(Path('https://example.com/audio.wav'))
+            video = Path(directory) / 'video.avi'
+            with av.open(str(video), 'w') as dest:
+                stream = dest.add_stream('mpeg4', rate=25)
+                stream.width = stream.height = 16
+                stream.pix_fmt = 'yuv420p'
+                frame = av.VideoFrame(16, 16, 'yuv420p')
+                dest.mux(stream.encode(frame))
+                dest.mux(stream.encode(None))
+            with self.assertRaisesRegex(ValueError, 'no audio stream'):
+                _audio.decode(video)
+
+    def test_truncated_wav(self):
+        data = FIXTURE.read_bytes()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'truncated.wav'
+            path.write_bytes(data[:len(data) // 2])
+            with self.assertRaisesRegex(ValueError, 'corrupt audio'):
+                _audio.decode(path)
+
+    def test_audio_timestamps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for gap in (0, 8):
+                path = Path(directory) / f'gap-{gap}.mka'
+                with av.open(str(FIXTURE)) as source, av.open(str(path), 'w') as dest:
+                    stream = dest.add_stream('pcm_s16le', rate=22_050)
+                    stream.layout = 'mono'
+                    for i, frame in enumerate(source.decode(audio=0)):
+                        if i > 0:
+                            frame.pts += 22_050 * gap
+                        dest.mux(stream.encode(frame))
+                    dest.mux(stream.encode(None))
+                if gap:
+                    with self.assertRaisesRegex(ValueError, 'discontinuous audio timestamps'):
+                        _audio.decode(path)
+                else:
+                    self.assertEqual(_audio.decode(path), _audio.decode(FIXTURE))
+
+    def test_invalid_threads_without_loading(self):
+        for threads in (0, 65, 2**64, 1.5):
+            with self.subTest(threads=threads), patch.object(_models, 'load') as load:
+                with self.assertRaisesRegex(ValueError, 'integer from 1 to 64'):
+                    Model('ar', threads=threads)
+                load.assert_not_called()
+        fail = cli(FIXTURE, '--model', 'ar', '--offline', '--threads', 2**64)
+        self.assertEqual(fail.returncode, 1)
+        self.assertEqual(fail.stderr, 'tinyasr: threads must be an integer from 1 to 64\n')
+
+    def test_named_pipe_is_not_a_model(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'model.tzf'
+            os.mkfifo(path)
+            fail = cli(FIXTURE, '--model', path, '--offline')
+            self.assertEqual(fail.returncode, 1)
+            self.assertIn('not a regular model file', fail.stderr)
+
+    def test_invalid_model_cli(self):
+        fail = cli(FIXTURE, '--model', 'not-a-model', '--offline', '--json')
+        self.assertEqual(fail.returncode, 1)
+        self.assertEqual(fail.stdout, '')
+        self.assertIn('unknown model', fail.stderr)
+
+    def test_invalid_model_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'invalid.tzf'
+            path.write_bytes(b'invalid')
+            with self.assertRaises(ValueError):
+                Model(path, vad=path, offline=True)
+
+
+class CacheTests(unittest.TestCase):
+    def test_verification_and_recovery(self):
+        data = b'valid bytes'
+        digest = hashlib.sha256(data).hexdigest()
+        asset = dict(url='https://example.com/model.gz', size=len(data), sha256=digest)
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            with (patch.dict(_models.ASSETS, ar=asset), patch.object(_models, 'user_cache_path', return_value=cache),
+                  patch.object(_models, 'build_opener') as opener):
+                with self.assertRaisesRegex(FileNotFoundError, 'offline mode'):
+                    _models._cached('ar', True)
+                opener.assert_not_called()
+                path = cache / f'{digest}.gz'
+                for invalid in (b'x' * len(data), data[:-1], data + b'x'):
+                    opener.return_value.open.return_value = io.BytesIO(invalid)
+                    with self.assertRaisesRegex(OSError, 'SHA-256 mismatch'):
+                        _models._cached('ar', False)
+                    self.assertEqual(list(cache.iterdir()), [])
+                opener.return_value.open.return_value = io.BytesIO(data)
+                self.assertEqual(_models._cached('ar', False), path)
+                self.assertEqual(path.read_bytes(), data)
+                opener.reset_mock(side_effect=True)
+                for offline in (False, True):
+                    self.assertEqual(_models._cached('ar', offline), path)
+                path.write_bytes(b'x' * len(data))
+                with self.assertRaisesRegex(FileNotFoundError, 'corrupt'):
+                    _models._cached('ar', True)
+                opener.assert_not_called()
+                opener.return_value.open.return_value = io.BytesIO(data)
+                self.assertEqual(_models._cached('ar', False).read_bytes(), data)
+
+
+@unittest.skipUnless(os.environ.get('TINYASR_TEST_LIVE'), 'requires model downloads')
+class InstalledSmoke(unittest.TestCase):
+    def test_arabic(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(_models, 'user_cache_path', return_value=root / 'cache'):
+                model = Model('ar', threads=2)
+                self.assertIn('ar', model.languages)
+                duration = len(_audio.decode(FIXTURE)) / 64_000
+                for suffix, codec in (('wav', None), ('mp3', 'libmp3lame'), ('m4a', 'aac')):
+                    path = FIXTURE if codec is None else root / f'arabic.{suffix}'
+                    if codec:
+                        transcode(path, codec)
+                    result = model.transcribe(path, language='AR')
+                    self.assertTrue(result.text)
+                    self.assertTrue(result.words)
+                    previous_end = 0
+                    for word in result.words:
+                        self.assertLessEqual(previous_end, word.start)
+                        self.assertLessEqual(word.start, word.end)
+                        self.assertLessEqual(word.end, duration + 0.1)
+                        previous_end = word.end
+                with self.assertRaisesRegex(ValueError, 'unsupported language'):
+                    model.transcribe(FIXTURE, language=['ar', 'typo'])
+                with patch.object(_models, 'build_opener', side_effect=AssertionError('unexpected network')):
+                    cached = Model('ar', offline=True)
+                    recognizer = _models._cached('ar', True)
+                    vad = root / 'vad.onnx'
+                    vad.write_bytes(gzip.decompress(_models._cached('silero_vad', True).read_bytes()))
+                wav = cached.transcribe(FIXTURE)
+                self.assertTrue(wav.text)
+                silence = root / 'silence.wav'
+                with wave.open(str(silence), 'wb') as f:
+                    f.setparams((1, 2, 16_000, 0, 'NONE', 'not compressed'))
+                    f.writeframes(bytes(32_000))
+                self.assertEqual(cached.transcribe(silence), Result(()))
+                command = cli(FIXTURE, '--model', recognizer, '--vad', vad, '--offline', '--json',
+                              env=os.environ | {'PYTHONIOENCODING': 'ascii'})
+                self.assertEqual(command.returncode, 0, command.stderr)
+                self.assertEqual(command.stderr, '')
+                output = json.loads(command.stdout)
+                self.assertEqual(output['text'], wav.text)
+                self.assertEqual(output['pieces'][0]['words'][0]['start'], wav.pieces[0].words[0].start)
+                self.assertEqual(len(list((root / 'cache').iterdir())), 2)
+                interrupted = subprocess.run([sys.executable, '-c', '''
+import signal
+import sys
+from pathlib import Path
+from tinyasr import Model, _audio
+
+model = Model(sys.argv[2], vad=sys.argv[3], offline=True)
+pcm = _audio.decode(Path(sys.argv[1])) * 40
+signal.signal(signal.SIGALRM, signal.default_int_handler)
+signal.setitimer(signal.ITIMER_REAL, 0.1)
+try:
+    model._native.transcribe(pcm, ['ar'])
+except KeyboardInterrupt:
+    sys.exit(130)
+''', str(FIXTURE), str(recognizer), str(vad)], capture_output=True, timeout=20)
+                self.assertEqual(interrupted.returncode, 130, interrupted.stderr.decode())

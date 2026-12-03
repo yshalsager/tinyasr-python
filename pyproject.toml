@@ -27,6 +27,7 @@ include = [
     { path = 'mise.toml', format = 'sdist' },
     { path = 'vendor/tinyasr/.upstream-revision', format = 'sdist' },
     { path = 'scripts/**/*', format = 'sdist' },
+    { path = 'tests/**/*', format = 'sdist' },
 ]
 exclude = ['**/__pycache__/**', '**/*.pyc']
 

@@ -35,6 +35,7 @@ The API accepts 1–64 recognition threads, decodes the first audio stream, and 
 ```sh
 mise install
 mise run dev
+mise run test
 mise run sdist
 ```
 

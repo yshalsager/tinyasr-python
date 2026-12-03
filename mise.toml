@@ -15,6 +15,11 @@ description = 'Install the editable package and locked dependencies'
 depends = ['fetch-upstream']
 run = 'uv sync --locked'
 
+[tasks.test]
+description = 'Run the Python tests'
+depends = ['fetch-upstream']
+run = 'uv run --locked python -m unittest discover -s tests -v'
+
 [tasks.sdist]
 description = 'Build the self-contained source distribution'
 depends = ['fetch-upstream']
