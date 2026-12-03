@@ -36,7 +36,38 @@ for word in result.words:
     print(word.start, word.end, word.text)
 ```
 
-Reuse a `Model` to transcribe more files without reloading it. Set `language` to a code or a list of codes to restrict recognition. TinyASR reads the first audio stream and buffers the whole recording in memory; it does not support streaming or remote URLs.
+Reuse a `Model` to transcribe more files without reloading it. Set `language` to a code or a list of codes to restrict recognition. File transcription reads the first audio stream and buffers the whole recording in memory. Remote URLs are not supported.
+
+### Live Python preview
+
+Use `Model.stream()` when your application supplies audio as it arrives. Pass raw 16 kHz mono signed 16-bit little-endian PCM as `bytes`, not a WAV or Opus file. The preview accepts up to one second per `push()` and five minutes per session. A chunk that would cross the limit is rejected in full; you can still call `finish()` to flush the accepted audio.
+
+```python
+import sys
+
+from tinyasr import Commit, Model, Partial, StreamLimitError
+
+model = Model('ar', offline=True)  # Requires a warm cache or explicit local model files.
+
+with model.stream(language='ar') as stream, open('audio.pcm', 'rb') as audio:
+    for chunk in iter(lambda: audio.read(5120), b''):  # 160 ms per chunk
+        try:
+            events = stream.push(chunk)
+        except StreamLimitError as exc:
+            print(f'Recording cut short: {exc}', file=sys.stderr)
+            break  # finish() below still flushes the accepted audio.
+        for event in events:
+            if isinstance(event, Partial):
+                draft = event.open + event.tail  # Replaces the previous draft.
+            elif isinstance(event, Commit):
+                draft = ()
+                print(event.words)  # Final words; append once.
+    for event in stream.finish():
+        if isinstance(event, Commit):
+            print(event.words)
+```
+
+`Language` events report language switches. Word timestamps are relative to the first input sample. Leaving the context without `finish()` cancels the recording. When using subprocesses, create the model and stream in the child rather than inheriting them through a fork. The CLI still transcribes completed files only.
 
 ### Models and offline use
 

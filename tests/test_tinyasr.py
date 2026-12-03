@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import av
 
-from tinyasr import Model, Piece, Result, Word, _audio, _models
+from tinyasr import Commit, Model, Partial, Piece, Result, StreamLimitError, Word, _audio, _models
 
 FIXTURE = Path(__file__).parent / 'fixtures' / 'arabic.wav'
 
@@ -37,6 +37,17 @@ def transcode(path, codec):
         for resampled in resampler.resample(None):
             dest.mux(stream.encode(resampled))
         dest.mux(stream.encode(None))
+
+
+def fixture_pcm():
+    resampler = av.AudioResampler(format='s16', layout='mono', rate=16_000)
+    with av.open(str(FIXTURE)) as source:
+        frames = [f for audio in source.decode(audio=0) for f in resampler.resample(audio)]
+    frames.extend(resampler.resample(None))
+    pcm = b''.join(memoryview(f.planes[0])[:f.samples * 2] for f in frames)
+    if sys.byteorder == 'big':
+        return b''.join(pcm[i:i + 2][::-1] for i in range(0, len(pcm), 2))
+    return pcm
 
 
 class LocalTests(unittest.TestCase):
@@ -208,10 +219,16 @@ class CacheTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('TINYASR_TEST_LIVE'), 'requires model downloads')
 class InstalledSmoke(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cache = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cache.cleanup)
+        cls.cache = Path(cache.name)
+
     def test_arabic(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            with patch.object(_models, 'user_cache_path', return_value=root / 'cache'):
+            with patch.object(_models, 'user_cache_path', return_value=self.cache):
                 model = Model('ar', threads=2)
                 self.assertIn('ar', model.languages)
                 duration = len(_audio.decode(FIXTURE)) / 64_000
@@ -251,7 +268,7 @@ class InstalledSmoke(unittest.TestCase):
                 output = json.loads(command.stdout)
                 self.assertEqual(output['text'], wav.text)
                 self.assertEqual(output['pieces'][0]['words'][0]['start'], wav.pieces[0].words[0].start)
-                self.assertEqual(len(list((root / 'cache').iterdir())), 2)
+                self.assertEqual(len(list(self.cache.iterdir())), 2)
                 interrupted = subprocess.run([sys.executable, '-c', '''
 import signal
 import sys
@@ -268,3 +285,148 @@ except KeyboardInterrupt:
     sys.exit(130)
 ''', str(FIXTURE), str(recognizer), str(vad)], capture_output=True, timeout=20)
                 self.assertEqual(interrupted.returncode, 130, interrupted.stderr.decode())
+
+    def test_stream(self):
+        with patch.object(_models, 'user_cache_path', return_value=self.cache):
+            model = Model('ar', threads=2)
+        with self.assertRaisesRegex(ValueError, 'unsupported language'):
+            model.stream(language='typo')
+
+        pcm = fixture_pcm()
+
+        with model.stream(language='AR') as stream, model.stream() as other:
+            self.assertEqual(other.push(bytes(640)), ())
+            self.assertEqual(stream.push(b''), ())
+            with self.assertRaises(TypeError):
+                stream.push(bytearray(pcm[:2]))
+            with self.assertRaisesRegex(ValueError, 'complete 16-bit'):
+                stream.push(b'\x00')
+            with self.assertRaisesRegex(ValueError, 'exceeds 1 second'):
+                stream.push(bytes(32_002))
+            events = []
+            other_events = []
+            for i in range(0, len(pcm), 5002):
+                chunk = pcm[i:i + 5002]
+                events.extend(stream.push(chunk))
+                other_events.extend(other.push(chunk))
+            self.assertTrue(any(isinstance(e, Partial) and (e.open or e.tail) for e in events))
+            events.extend(stream.finish())
+            words = [word for e in events if isinstance(e, Commit) for word in e.words]
+            self.assertTrue(words)
+            previous_end = 0
+            for word in words:
+                self.assertLessEqual(previous_end, word.start)
+                self.assertLessEqual(word.start, word.end)
+                previous_end = word.end
+            self.assertEqual(stream.finish(), ())
+            with self.assertRaisesRegex(RuntimeError, 'closed'):
+                stream.push(b'')
+            for _ in range(4):
+                other_events.extend(other.push(bytes(32_000)))
+            self.assertTrue(any(isinstance(e, Commit) and e.words for e in other_events))
+            other.finish()
+
+        with model.stream() as cancelled:
+            cancelled.push(bytes(640))
+        self.assertEqual(cancelled.finish(), ())
+        with self.assertRaisesRegex(RuntimeError, 'closed'):
+            cancelled.push(b'\x00\x00')
+
+        with model.stream() as capped:
+            silence = bytes(32_000)
+            for _ in range(299):
+                capped.push(silence)
+            capped.push(silence[:-2])
+            with self.assertRaises(StreamLimitError):
+                capped.push(b'\x00' * 4)
+            capped.push(b'\x00' * 2)  # Rejection must not consume samples.
+            with self.assertRaises(StreamLimitError):
+                capped.push(b'\x00' * 2)
+            self.assertFalse(any(isinstance(e, Commit) for e in capped.finish()))
+
+    def run_stream_subprocess(self, script):
+        with patch.object(_models, 'user_cache_path', return_value=self.cache):
+            recognizer = _models._cached('ar', False)
+            vad = _models._cached('silero_vad', False)
+        command = [sys.executable, '-c', script, str(FIXTURE), str(recognizer), str(vad)]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'fork regression runs on Linux')
+    def test_stream_rejects_use_after_fork(self):
+        self.run_stream_subprocess('''
+import os
+import signal
+import sys
+from tinyasr import Model
+
+model = Model(sys.argv[2], vad=sys.argv[3], offline=True)
+stream = model.stream()
+stream.push(bytes(640))
+pid = os.fork()
+if pid == 0:
+    signal.alarm(3)
+    for call in (lambda: stream.push(bytes(640)), stream.finish, stream.close):
+        try:
+            call()
+        except RuntimeError as exc:
+            assert 'inherited from another process' in str(exc), exc
+        else:
+            raise AssertionError('inherited stream was not rejected')
+    del call, stream  # Destruction must not touch the inherited worker either.
+    sys.exit(0)
+
+assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 0
+stream.push(bytes(640))
+stream.close()
+''')
+
+    def test_interrupt_stream_finish(self):
+        self.run_stream_subprocess('''
+import signal
+import sys
+from array import array
+from pathlib import Path
+from tinyasr import Model, _audio
+
+samples = array('f')
+samples.frombytes(_audio.decode(Path(sys.argv[1])))
+pcm = array('h', (max(-32768, min(32767, round(x * 32768))) for x in samples))
+if sys.byteorder == 'big':
+    pcm.byteswap()
+raw = pcm.tobytes()
+
+model = Model(sys.argv[2], vad=sys.argv[3], offline=True)
+with model.stream() as stream:
+    for i in range(0, len(raw), 5120):
+        stream.push(raw[i:i + 5120])
+
+    def interrupt(*_):
+        # The callback must run while finish still has the native stream borrowed.
+        try:
+            stream.push(b'')
+        except RuntimeError as exc:
+            assert 'borrowed' in str(exc), exc
+        else:
+            raise AssertionError('finish was not in progress when the signal ran')
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGALRM, interrupt)
+    signal.setitimer(signal.ITIMER_REAL, 0.001)
+    try:
+        stream.finish()
+    except KeyboardInterrupt:
+        pass
+    else:
+        raise AssertionError('finish was not interrupted')
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+
+    assert stream.finish() == ()
+    try:
+        stream.push(bytes(2))
+    except RuntimeError as exc:
+        assert 'closed' in str(exc), exc
+    else:
+        raise AssertionError('interrupted stream remained open')
+''')

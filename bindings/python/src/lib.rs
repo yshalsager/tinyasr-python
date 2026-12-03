@@ -1,12 +1,25 @@
 #![forbid(unsafe_code)]
 
-use pyo3::{exceptions::PyValueError, prelude::*};
-use tinyasr::{DEFAULT_BEAM, Files, Models, Transcription};
+mod stream;
 
-type Piece = (String, Vec<(String, f32, f32, bool)>);
+use std::sync::Arc;
+
+use pyo3::{exceptions::PyValueError, prelude::*};
+use stream::{NativeStream, StreamLimitError};
+use tinyasr::{DEFAULT_BEAM, Files, Models, Transcription, Word};
+
+type Words = Vec<(String, f32, f32, bool)>;
+type Piece = (String, Words);
+
+fn into_words(words: Vec<Word>) -> Words {
+    words
+        .into_iter()
+        .map(|w| (w.text, w.start, w.end, w.join))
+        .collect()
+}
 
 #[pyclass(frozen)]
-struct NativeModel(Models);
+struct NativeModel(Arc<Models>);
 
 #[pymethods]
 impl NativeModel {
@@ -15,12 +28,16 @@ impl NativeModel {
         py.detach(|| {
             let mut model = Models::load(Files { asr, vad }).map_err(PyValueError::new_err)?;
             model.set_threads(threads);
-            Ok(Self(model))
+            Ok(Self(Arc::new(model)))
         })
     }
 
     fn languages(&self) -> Vec<&str> {
         self.0.langs()
+    }
+
+    fn stream(&self, languages: Vec<String>) -> PyResult<NativeStream> {
+        NativeStream::start(Arc::clone(&self.0), languages)
     }
 
     fn transcribe(
@@ -43,13 +60,7 @@ impl NativeModel {
             let words = py.detach(|| transcription.next());
             py.check_signals()?;
             let Some(words) = words else { break };
-            pieces.push((
-                transcription.lang().to_owned(),
-                words
-                    .into_iter()
-                    .map(|w| (w.text, w.start, w.end, w.join))
-                    .collect(),
-            ));
+            pieces.push((transcription.lang().to_owned(), into_words(words)));
         }
         Ok(pieces)
     }
@@ -57,5 +68,7 @@ impl NativeModel {
 
 #[pymodule(gil_used = true)]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_class::<NativeModel>()
+    m.add_class::<NativeModel>()?;
+    m.add_class::<NativeStream>()?;
+    m.add("StreamLimitError", m.py().get_type::<StreamLimitError>())
 }
