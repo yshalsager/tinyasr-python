@@ -9,7 +9,7 @@ description = 'Local speech recognition with TinyASR'
 readme = 'README.md'
 requires-python = '>=3.12'
 license = 'GPL-3.0-or-later'
-license-files = ['LICENSE', 'LICENSE-SILERO', 'NOTICE.md']
+license-files = ['LICENSE', 'LICENSE-SILERO', 'NOTICE.md', 'THIRD_PARTY_LICENSES']
 dependencies = ['av>=19.0.2,<20', 'platformdirs>=4,<5']
 classifiers = ['Programming Language :: Python :: Implementation :: CPython']
 
@@ -42,7 +42,7 @@ macos-deployment-target = '14.0'
 [tool.uv]
 cache-keys = [
     { file = 'pyproject.toml' }, { file = 'README.md' }, { file = 'NOTICE.md' },
-    { file = 'LICENSE*' }, { file = 'bindings/python/Cargo.*' },
+    { file = 'LICENSE*' }, { file = 'THIRD_PARTY_LICENSES' }, { file = 'bindings/python/Cargo.*' },
     { file = 'bindings/python/src/**/*.rs' }, { file = 'vendor/tinyasr/**/*' },
     { file = 'python/tinyasr/models.json' },
 ]
