@@ -5,7 +5,7 @@ mod stream;
 use std::sync::Arc;
 
 use pyo3::{exceptions::PyValueError, prelude::*};
-use stream::{NativeStream, StreamLimitError};
+use stream::{MAX_SESSION_SAMPLES, NativeStream, StreamLimitError};
 use tinyasr::{DEFAULT_BEAM, Files, Models, Transcription, Word};
 
 type Words = Vec<(String, f32, f32, bool)>;
@@ -70,5 +70,6 @@ impl NativeModel {
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<NativeModel>()?;
     m.add_class::<NativeStream>()?;
+    m.add("_STREAM_MAX_BYTES", MAX_SESSION_SAMPLES * 2)?;
     m.add("StreamLimitError", m.py().get_type::<StreamLimitError>())
 }

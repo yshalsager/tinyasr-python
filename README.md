@@ -22,7 +22,7 @@ tinyasr transcribe lecture.m4a --model ar --json
 tinyasr models
 ```
 
-The CLI prints plain text by default. JSON includes the transcript and its pieces, with the language and word timestamps for each piece. Times are in seconds from the first audio sample. Silent files return an empty transcript. Files with detected corruption or discontinuous timestamps are rejected.
+File transcription prints plain text by default. JSON includes the transcript and its pieces, with the language and word timestamps for each piece. Times are in seconds from the first audio sample. Silent files return an empty transcript. Files with detected corruption or discontinuous timestamps are rejected.
 
 ### Python
 
@@ -38,7 +38,15 @@ for word in result.words:
 
 Reuse a `Model` to transcribe more files without reloading it. Set `language` to a code or a list of codes to restrict recognition. File transcription reads the first audio stream and buffers the whole recording in memory. Remote URLs are not supported.
 
-### Live Python preview
+### Live preview: CLI and Python
+
+The CLI accepts raw 16 kHz mono signed 16-bit little-endian PCM on stdin and emits one JSON event per line:
+
+```sh
+tinyasr stream --model ar --language ar --offline < audio.pcm
+```
+
+Events have a `type` of `partial` (`open`, `tail`), `commit` (`words`), or `language` (`code`). A partial replaces the current draft; a commit adds final words. EOF flushes final words, and Ctrl+C cancels without flushing. If the input exceeds five minutes, the CLI transcribes and flushes exactly the first five minutes, reports the limit on stderr, and exits nonzero. WAV and Opus files require `tinyasr transcribe` instead.
 
 Use `Model.stream()` when your application supplies audio as it arrives. Pass raw 16 kHz mono signed 16-bit little-endian PCM as `bytes`, not a WAV or Opus file. The preview accepts up to one second per `push()` and five minutes per session. A chunk that would cross the limit is rejected in full; you can still call `finish()` to flush the accepted audio.
 
@@ -67,7 +75,7 @@ with model.stream(language='ar') as stream, open('audio.pcm', 'rb') as audio:
             print(event.words)
 ```
 
-`Language` events report language switches. Word timestamps are relative to the first input sample. Leaving the context without `finish()` cancels the recording. When using subprocesses, create the model and stream in the child rather than inheriting them through a fork. The CLI still transcribes completed files only.
+`Language` events report language switches. Word timestamps are relative to the first input sample. Leaving the context without `finish()` cancels the recording. When using subprocesses, create the model and stream in the child rather than inheriting them through a fork. The CLI does not capture from a microphone directly.
 
 ### Models and offline use
 

@@ -3,18 +3,23 @@ import hashlib
 import io
 import json
 import os
+import select
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import wave
+from contextlib import redirect_stderr, redirect_stdout
 from fractions import Fraction
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 import av
 
-from tinyasr import Commit, Model, Partial, Piece, Result, StreamLimitError, Word, _audio, _models
+from tinyasr import Commit, Language, Model, Partial, Piece, Result, Stream, StreamLimitError, Word, _audio, _models
+from tinyasr.cli import main
 
 FIXTURE = Path(__file__).parent / 'fixtures' / 'arabic.wav'
 
@@ -48,6 +53,60 @@ def fixture_pcm():
     if sys.byteorder == 'big':
         return b''.join(pcm[i:i + 2][::-1] for i in range(0, len(pcm), 2))
     return pcm
+
+
+class StreamCliTests(unittest.TestCase):
+    def run_stream(self, chunks, updates):
+        stream = MagicMock(spec=Stream)
+        stream.__enter__.return_value = stream
+        stream.push.side_effect = updates
+        stream.finish.return_value = (Commit((Word('أهلا', 0, 0.1, False),)),)
+        stdin = Mock(buffer=Mock(read1=Mock(side_effect=chunks)))
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (patch('tinyasr.cli.Model', return_value=Mock(stream=Mock(return_value=stream))),
+              patch('sys.stdin', stdin), redirect_stdout(stdout), redirect_stderr(stderr)):
+            status = main(['stream', '--model', 'ar', '--offline'])
+        return status, [json.loads(line) for line in stdout.getvalue().splitlines()], stderr.getvalue(), stream
+
+    def test_short_reads_and_eof(self):
+        status, events, stderr, stream = self.run_stream(
+            [b'a', b'bcd', b'e', b'f', b''], [(Language('ar'), Partial((), ())), ()],
+        )
+        self.assertEqual((status, stderr), (0, ''))
+        self.assertEqual(stream.push.call_args_list, [call(b'abcd'), call(b'ef')])
+        stream.finish.assert_called_once_with()
+        self.assertEqual(events, [
+            {'type': 'language', 'code': 'ar'},
+            {'type': 'partial', 'open': [], 'tail': []},
+            {'type': 'commit', 'words': [{'text': 'أهلا', 'start': 0, 'end': 0.1, 'join': False}]},
+        ])
+
+    def test_incomplete_sample_cancels(self):
+        status, events, stderr, stream = self.run_stream([b'abc', b''], [()])
+        self.assertEqual((status, events), (1, []))
+        self.assertIn('incomplete 16-bit PCM sample', stderr)
+        stream.push.assert_called_once_with(b'ab')
+        stream.finish.assert_not_called()
+        stream.__exit__.assert_called_once()
+
+    def test_limit_flushes_the_same_prefix_regardless_of_read_size(self):
+        with patch('tinyasr.cli._STREAM_MAX_BYTES', 4):
+            for chunks, status in (([b'abcdef'], 1), ([b'ab', b'cdef'], 1), ([b'abcd', b'ef'], 1),
+                                   ([b'abcd', b''], 0)):
+                with self.subTest(chunks=chunks):
+                    actual, events, stderr, stream = self.run_stream(chunks, [(), ()])
+                    self.assertEqual(actual, status)
+                    self.assertEqual(b''.join(c.args[0] for c in stream.push.call_args_list), b'abcd')
+                    self.assertEqual([event['type'] for event in events], ['commit'])
+                    self.assertEqual('preview limit' in stderr, status != 0)
+                    stream.finish.assert_called_once_with()
+
+    def test_closed_stdin_does_not_load_model(self):
+        stderr = io.StringIO()
+        with (patch('tinyasr.cli.Model') as model, patch('sys.stdin', None), redirect_stderr(stderr)):
+            self.assertEqual(main(['stream', '--model', 'ar']), 1)
+        model.assert_not_called()
+        self.assertEqual(stderr.getvalue(), 'tinyasr: binary stdin is unavailable\n')
 
 
 class LocalTests(unittest.TestCase):
@@ -343,6 +402,61 @@ except KeyboardInterrupt:
             with self.assertRaises(StreamLimitError):
                 capped.push(b'\x00' * 2)
             self.assertFalse(any(isinstance(e, Commit) for e in capped.finish()))
+
+    def test_stream_cli_flush_and_interrupt(self):
+        with patch.object(_models, 'user_cache_path', return_value=self.cache):
+            recognizer = _models._cached('ar', False)
+            vad = _models._cached('silero_vad', False)
+        pcm = fixture_pcm()
+        split = 32_000 * 4 + 1
+        command = [str(Path(sys.executable).with_name('tinyasr')), 'stream', '--model', str(recognizer),
+                   '--vad', str(vad), '--offline', '--language', 'ar']
+        for interrupt in (False, True):
+            with self.subTest(interrupt=interrupt), subprocess.Popen(
+                command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            ) as child:
+                try:
+                    child.stdin.write(pcm[:split])
+                    child.stdin.flush()
+                    output = b''
+                    deadline = time.monotonic() + 15
+                    while True:
+                        if any(e['type'] == 'partial' and (e['open'] or e['tail'])
+                               for e in map(json.loads, output.split(b'\n')[:-1])):
+                            break
+                        ready, _, _ = select.select([child.stdout], [], [], max(0, deadline - time.monotonic()))
+                        self.assertTrue(ready, 'no partial event before stdin closed')
+                        block = os.read(child.stdout.fileno(), 4096)
+                        self.assertTrue(block, 'stream exited before emitting a partial event')
+                        output += block
+                    if interrupt:
+                        child.send_signal(signal.SIGINT)
+                        self.assertEqual(child.wait(timeout=10), 130)
+                        remaining, stderr = child.communicate(timeout=10)
+                        self.assertIn(b'interrupted', stderr)
+                    else:
+                        remaining, stderr = child.communicate(pcm[split:], timeout=15)
+                        self.assertEqual(child.returncode, 0, stderr)
+                        self.assertEqual(stderr, b'')
+                    events = list(map(json.loads, (output + remaining).splitlines()))
+                    commits = [e for e in events if e['type'] == 'commit' and e['words']]
+                    self.assertEqual(bool(commits), not interrupt)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+
+    def test_stream_cli_closed_stdout(self):
+        with patch.object(_models, 'user_cache_path', return_value=self.cache):
+            recognizer = _models._cached('ar', False)
+            vad = _models._cached('silero_vad', False)
+        command = [str(Path(sys.executable).with_name('tinyasr')), 'stream', '--model', str(recognizer),
+                   '--vad', str(vad), '--offline']
+        reader, writer = os.pipe()
+        os.close(reader)
+        with os.fdopen(writer, 'wb') as stdout:
+            child = subprocess.run(command, input=fixture_pcm(), stdout=stdout, stderr=subprocess.PIPE, timeout=20)
+        self.assertEqual(child.returncode, 1, child.stderr)
+        self.assertEqual(child.stderr.splitlines(), [b'tinyasr: [Errno 32] Broken pipe'])
 
     def run_stream_subprocess(self, script):
         with patch.object(_models, 'user_cache_path', return_value=self.cache):

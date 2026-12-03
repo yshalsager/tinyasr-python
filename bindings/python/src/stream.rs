@@ -17,7 +17,7 @@ pyo3::create_exception!(tinyasr, StreamLimitError, PyValueError);
 
 const MAX_PUSH_SAMPLES: usize = SAMPLE_RATE as usize;
 // shortcut: the upstream core can retain silence until the next commit; cap preview sessions until it is fixed.
-const MAX_SESSION_SAMPLES: usize = 5 * 60 * MAX_PUSH_SAMPLES;
+pub(crate) const MAX_SESSION_SAMPLES: usize = 5 * 60 * MAX_PUSH_SAMPLES;
 const SIGNAL_POLL: Duration = Duration::from_millis(20);
 
 enum Command {
