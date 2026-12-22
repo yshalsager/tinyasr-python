@@ -37,7 +37,7 @@ Evaluate capture after the API and stdin CLI work on target platforms. [`soundde
 
 ## Gate for indefinite streaming
 
-TinyVox's vendored `session.rs` is byte-for-byte identical to the [TinyASR source we pin](https://github.com/dkaraush/tinyasr/blob/979d2682ddc14cf88ddedf9e661049765f239143/src/session.rs). The core trims audio after commits but keeps appending it during extended silence. TinyVox releases that state when the user stops or cancels; it does not solve growth within one recording. Bounding the handoff does not bound the core's retained audio.
+TinyVox's vendored `session.rs` was byte-for-byte identical to the [TinyASR source pinned during this research](https://github.com/dkaraush/tinyasr/blob/979d2682ddc14cf88ddedf9e661049765f239143/src/session.rs). The core trims audio after commits but keeps appending it during extended silence. TinyVox releases that state when the user stops or cancels; it does not solve growth within one recording. Bounding the handoff does not bound the core's retained audio.
 
 In a Linux Rust prototype, replaying the 10.29 s Arabic fixture at real-time pace with 160 ms chunks and four recognition threads gave a first nonempty partial at **1.33 s**. Push round-trip time was **149 ms at the 95th percentile** and **180 ms at the slowest**. The fixture produced 12 nonempty partial updates and nine final words on `finish()`; none were committed before EOF. A separate silence run grew from about **105 MiB process RSS at 60 s** to **146 MiB at 640 s** of input. These are one-run measurements without Python or a microphone, not performance promises.
 
@@ -52,7 +52,7 @@ At upstream HEAD `074a32767c4e9a1088355399156372b38ee09354` (checked during this
 
 Use the trailing-silence fixture to exercise a pre-EOF commit. The near-cap run shows timestamps stay on the original timeline after idle input; word count still changed, so do not claim identical recognition after long silence.
 
-Keep the preview cap until an upstream fix lands and a new pinned core passes long-silence and long-speech memory tests. Include speech after long silence to verify that trimming old audio preserves absolute timestamps. Do not claim indefinite or bounded-memory streaming before that.
+The current pin, `b96f6cd1c8d98f86b74098f58cad70a89b64b7c6`, changes `session.rs` only to add context biasing and paragraph output; it has not been re-measured for silence retention. Keep the preview cap until an upstream fix lands and a new pinned core passes long-silence and long-speech memory tests. Include speech after long silence to verify that trimming old audio preserves absolute timestamps. Do not claim indefinite or bounded-memory streaming before that.
 
 ## Acceptance checks
 
