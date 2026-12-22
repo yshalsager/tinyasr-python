@@ -40,29 +40,42 @@ impl NativeModel {
         NativeStream::start(Arc::clone(&self.0), languages)
     }
 
+    /// `chunks` yields native-endian f32 PCM bytes; the engine keeps only a bounded window of them.
     fn transcribe(
         &self,
         py: Python<'_>,
-        pcm: &[u8],
+        chunks: &Bound<'_, PyAny>,
         languages: Vec<String>,
     ) -> PyResult<Vec<Piece>> {
-        let mut transcription = py.detach(|| {
+        let languages: Vec<_> = languages.iter().map(String::as_str).collect();
+        let mut transcription = Transcription::new(&self.0, &languages, DEFAULT_BEAM);
+        let mut pieces = Vec::new();
+        for chunk in chunks.try_iter()? {
+            let chunk = chunk?;
+            let pcm: &[u8] = chunk.extract()?;
+            if !pcm.len().is_multiple_of(4) {
+                return Err(PyValueError::new_err("PCM must contain complete 32-bit samples"));
+            }
             let audio: Vec<_> = pcm
                 .chunks_exact(4)
                 .map(|b| f32::from_ne_bytes([b[0], b[1], b[2], b[3]]))
                 .collect();
-            let languages: Vec<_> = languages.iter().map(String::as_str).collect();
-            Transcription::new(&self.0, &audio, &languages, DEFAULT_BEAM)
-        });
-        py.check_signals()?;
-        let mut pieces = Vec::new();
-        loop {
-            let words = py.detach(|| transcription.next());
-            py.check_signals()?;
-            let Some(words) = words else { break };
-            pieces.push((transcription.lang().to_owned(), into_words(words)));
+            py.detach(|| transcription.push(&audio));
+            drain(py, &mut transcription, &mut pieces)?;
         }
+        py.detach(|| transcription.finish());
+        drain(py, &mut transcription, &mut pieces)?;
         Ok(pieces)
+    }
+}
+
+/// Collects every piece the engine has ready; `next` is `None` while it waits for more audio.
+fn drain(py: Python<'_>, transcription: &mut Transcription<'_>, pieces: &mut Vec<Piece>) -> PyResult<()> {
+    loop {
+        py.check_signals()?;
+        let words = py.detach(|| transcription.next());
+        let Some(words) = words else { return Ok(()) };
+        pieces.push((transcription.lang().to_owned(), into_words(words)));
     }
 }
 

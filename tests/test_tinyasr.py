@@ -24,6 +24,10 @@ from tinyasr.cli import main
 FIXTURE = Path(__file__).parent / 'fixtures' / 'arabic.wav'
 
 
+def decode(path):
+    return b''.join(_audio.chunks(path))
+
+
 def cli(*args, env=None, command='transcribe'):
     return subprocess.run(
         [str(Path(sys.executable).with_name('tinyasr')), command, *map(str, args)],
@@ -130,16 +134,16 @@ class LocalTests(unittest.TestCase):
             with wave.open(str(path), 'wb') as audio:
                 audio.setparams((2, 2, 44_100, 0, 'NONE', 'not compressed'))
                 audio.writeframes(b'\x00' * (44_100 * 4))
-            self.assertEqual(_audio.decode(path), b'\x00' * (16_000 * 4))
+            self.assertEqual(decode(path), b'\x00' * (16_000 * 4))
 
     def test_bad_audio(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'bad.wav'
             path.write_bytes(b'not audio')
             with self.assertRaisesRegex(ValueError, 'could not decode'):
-                _audio.decode(path)
+                decode(path)
             with self.assertRaisesRegex(ValueError, 'not a local audio file'):
-                _audio.decode(Path('https://example.com/audio.wav'))
+                decode(Path('https://example.com/audio.wav'))
             video = Path(directory) / 'video.avi'
             with av.open(str(video), 'w') as dest:
                 stream = dest.add_stream('mpeg4', rate=25)
@@ -149,7 +153,7 @@ class LocalTests(unittest.TestCase):
                 dest.mux(stream.encode(frame))
                 dest.mux(stream.encode(None))
             with self.assertRaisesRegex(ValueError, 'no audio stream'):
-                _audio.decode(video)
+                decode(video)
 
     def test_truncated_wav(self):
         data = FIXTURE.read_bytes()
@@ -157,7 +161,7 @@ class LocalTests(unittest.TestCase):
             path = Path(directory) / 'truncated.wav'
             path.write_bytes(data[:len(data) // 2])
             with self.assertRaisesRegex(ValueError, 'corrupt audio'):
-                _audio.decode(path)
+                decode(path)
 
     def test_audio_timestamps(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -173,9 +177,9 @@ class LocalTests(unittest.TestCase):
                     dest.mux(stream.encode(None))
                 if gap:
                     with self.assertRaisesRegex(ValueError, 'discontinuous audio timestamps'):
-                        _audio.decode(path)
+                        decode(path)
                 else:
-                    self.assertEqual(_audio.decode(path), _audio.decode(FIXTURE))
+                    self.assertEqual(decode(path), decode(FIXTURE))
 
     def test_ogg_opus_timestamp_jitter(self):
         def make_opus(path, shift):
@@ -206,11 +210,11 @@ class LocalTests(unittest.TestCase):
             make_opus(regular, 0)
             make_opus(jitter, -648)  # 13.5 ms, including across the short final frame
             make_opus(gap, 1440)  # 30 ms, larger than an Opus frame
-            expected = _audio.decode(regular)
+            expected = decode(regular)
             self.assertEqual(len(expected), 6400 * 4)
-            self.assertEqual(_audio.decode(jitter), expected)
+            self.assertEqual(decode(jitter), expected)
             with self.assertRaisesRegex(ValueError, 'discontinuous audio timestamps'):
-                _audio.decode(gap)
+                decode(gap)
 
     def test_invalid_threads_without_loading(self):
         for threads in (0, 65, 2**64, 1.5):
@@ -290,7 +294,7 @@ class InstalledSmoke(unittest.TestCase):
             with patch.object(_models, 'user_cache_path', return_value=self.cache):
                 model = Model('ar', threads=2)
                 self.assertIn('ar', model.languages)
-                duration = len(_audio.decode(FIXTURE)) / 64_000
+                duration = len(decode(FIXTURE)) / 64_000
                 for suffix, codec in (('wav', None), ('mp3', 'libmp3lame'), ('m4a', 'aac')):
                     path = FIXTURE if codec is None else root / f'arabic.{suffix}'
                     if codec:
@@ -335,11 +339,11 @@ from pathlib import Path
 from tinyasr import Model, _audio
 
 model = Model(sys.argv[2], vad=sys.argv[3], offline=True)
-pcm = _audio.decode(Path(sys.argv[1])) * 40
+pcm = b''.join(_audio.chunks(Path(sys.argv[1]))) * 40
 signal.signal(signal.SIGALRM, signal.default_int_handler)
 signal.setitimer(signal.ITIMER_REAL, 0.1)
 try:
-    model._native.transcribe(pcm, ['ar'])
+    model._native.transcribe([pcm], ['ar'])
 except KeyboardInterrupt:
     sys.exit(130)
 ''', str(FIXTURE), str(recognizer), str(vad)], capture_output=True, timeout=20)
@@ -504,7 +508,7 @@ from pathlib import Path
 from tinyasr import Model, _audio
 
 samples = array('f')
-samples.frombytes(_audio.decode(Path(sys.argv[1])))
+samples.frombytes(b''.join(_audio.chunks(Path(sys.argv[1]))))
 pcm = array('h', (max(-32768, min(32767, round(x * 32768))) for x in samples))
 if sys.byteorder == 'big':
     pcm.byteswap()

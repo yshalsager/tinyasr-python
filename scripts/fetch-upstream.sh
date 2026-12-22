@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-rev=979d2682ddc14cf88ddedf9e661049765f239143
+rev=b96f6cd1c8d98f86b74098f58cad70a89b64b7c6
 dest=vendor/tinyasr
 verify() {
     if [[ ${1:-} != --verify ]]; then return; fi
@@ -22,7 +22,7 @@ for path in sorted(root.rglob('*')):
         # Maturin adds this field when packaging the upstream crate in the sdist.
         data = data.replace(b'\nreadme = "README.md"\n', b'\n', 1)
     digest.update(name.encode() + b'\0' + hashlib.sha256(data).digest())
-if digest.hexdigest() != '30104e9f9a04338a26fbb0b935391f4416ef1225dcd311eb75d38648404cdb53':
+if digest.hexdigest() != '7067b8700bc984b6e0830487985a718077b389f975854364609cf57460baa3d3':
     sys.exit(f'{root} does not match the pinned TinyASR source. Move it out of the way and retry.')
 PY
 }

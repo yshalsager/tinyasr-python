@@ -126,7 +126,8 @@ impl NativeStream {
                     Some(("partial", into_words(open), into_words(tail), None))
                 }
                 Event::Language(code) => Some(("language", vec![], vec![], Some(code))),
-                Event::Eou { .. } => None,
+                // Only emitted with a tinypar paragraph model, which this binding never loads.
+                Event::Eou { .. } | Event::Replace(_) => None,
             })
             .collect())
     }

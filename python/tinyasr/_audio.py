@@ -1,18 +1,19 @@
+from collections.abc import Iterator
 from fractions import Fraction
 from pathlib import Path
 
 import av
 
 
-def decode(path: Path) -> bytes:
+def chunks(path: Path) -> Iterator[bytes]:
+    """Yield 16 kHz mono float32 PCM as it is decoded, so long files never sit in memory whole."""
     if not path.is_file():
         raise ValueError(f'not a local audio file: {path}')
     resampler = av.AudioResampler(format='flt', layout='mono', rate=16_000)
-    pcm = bytearray()
 
-    def append(frames):
+    def pcm(frames):
         for frame in frames:
-            pcm.extend(memoryview(frame.planes[0])[:frame.samples * 4])
+            yield bytes(memoryview(frame.planes[0])[:frame.samples * 4])
 
     try:
         # FFmpeg uses this open file; demuxers may not open other URLs or files.
@@ -49,8 +50,7 @@ def decode(path: Path) -> bytes:
                     frame.time_base = sample_time_base
                     frame.pts = samples
                     samples += frame.samples
-                    append(resampler.resample(frame))
-            append(resampler.resample(None))
+                    yield from pcm(resampler.resample(frame))
+            yield from pcm(resampler.resample(None))
     except av.FFmpegError as exc:
         raise ValueError(f'could not decode {path}: {exc}') from exc
-    return bytes(pcm)

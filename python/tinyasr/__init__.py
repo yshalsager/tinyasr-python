@@ -129,8 +129,7 @@ class Model:
     def transcribe(self, path: str | Path, *, language: str | Sequence[str] | None = None) -> Result:
         """Decode a local recording; timestamps are in seconds from its start."""
         languages = self._languages(language)
-        pcm = _audio.decode(Path(path))
         return Result(tuple(
             Piece(code, tuple(Word(*word) for word in words))
-            for code, words in self._native.transcribe(pcm, languages)
+            for code, words in self._native.transcribe(_audio.chunks(Path(path)), languages)
         ))
