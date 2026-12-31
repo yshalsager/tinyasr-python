@@ -12,9 +12,16 @@ trap 'rm -r -- "$work"' EXIT
 cp -R tests "$work/"
 cd "$work"
 uv venv --python "$python" env
-uv pip install --python env/bin/python --only-binary=:all: "$wheel"
+if [[ -f "$work/env/Scripts/python.exe" ]]; then
+    bin="$work/env/Scripts"
+    interpreter="$bin/python.exe"
+else
+    bin="$work/env/bin"
+    interpreter="$bin/python"
+fi
+uv pip install --python "$interpreter" --only-binary=:all: "$wheel"
 unset PYTHONPATH
-PATH="$work/env/bin" TINYASR_TEST_LIVE=1 env/bin/python -c '
+PATH="$bin:$PATH" TINYASR_TEST_LIVE=1 "$interpreter" -c '
 import shutil, sys, unittest
 from pathlib import Path
 import tinyasr

@@ -6,38 +6,63 @@ uv = '0.11.28'
 [env]
 UV_PYTHON = { value = '{{ tools.python.version }}', tools = true }
 
+# The task scripts below are POSIX sh. mise runs inline scripts with cmd on
+# Windows, so each task declares shell = 'bash -c' to run under Git Bash
+# (bundled with Git for Windows and preinstalled on GitHub's Windows runners);
+# on Linux and macOS bash is on PATH too, so the same declaration works there.
+
 [tasks.fetch-upstream]
 description = 'Fetch the pinned TinyASR Rust source if needed'
-run = 'bash scripts/fetch-upstream.sh'
+run = '''
+#!/usr/bin/env bash
+bash scripts/fetch-upstream.sh
+'''
+shell = 'bash -c'
 
 [tasks.dev]
 description = 'Install the editable package and locked dependencies'
 depends = ['fetch-upstream']
-run = 'uv sync --locked'
+run = '''
+#!/usr/bin/env bash
+uv sync --locked
+'''
+shell = 'bash -c'
 
 [tasks.test]
 description = 'Run the Python tests'
 depends = ['fetch-upstream']
-run = 'uv run --locked python -m unittest discover -s tests -v'
+run = '''
+#!/usr/bin/env bash
+uv run --locked python -m unittest discover -s tests -v
+'''
+shell = 'bash -c'
 
 [tasks.sdist]
 description = 'Build the self-contained source distribution'
 depends = ['fetch-upstream']
 run = '''
+#!/usr/bin/env bash
 bash scripts/fetch-upstream.sh --verify
 uv build --sdist --no-sources
 '''
+shell = 'bash -c'
 
 [tasks.build]
 description = 'Build the source distribution and a local wheel from it'
 depends = ['fetch-upstream']
 run = '''
+#!/usr/bin/env bash
 bash scripts/fetch-upstream.sh --verify
 # Rust panic locations survive stripping, so remap build paths as well.
 export CARGO_ENCODED_RUSTFLAGS="$(printf -- '--remap-path-prefix=%s=/build/home\037--remap-path-prefix=%s=/build/source\037--remap-path-prefix=%s=/build/tmp' "$HOME" "$PWD" "${TMPDIR:-/tmp}")"
 uv build --no-sources
 '''
+shell = 'bash -c'
 
 [tasks.linux-wheel]
 description = 'Build and audit the Linux release wheel from the sdist'
-run = 'bash scripts/manylinux.sh'
+run = '''
+#!/usr/bin/env bash
+bash scripts/manylinux.sh
+'''
+shell = 'bash -c'

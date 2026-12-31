@@ -24,7 +24,12 @@ jobs:
             wheel-platform: manylinux_2_28_x86_64
           - os: macos-15
             wheel-platform: macosx_14_0_arm64
+          - os: windows-2025
+            wheel-platform: win_amd64
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,14 +59,23 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           mise run build
+      - name: Build Windows x64 wheel from the sdist
+        if: runner.os == 'Windows'
+        run: mise run build
       - name: Test installed wheels outside the checkout
         env:
           WHEEL_PLATFORM: ${{ matrix.wheel-platform }}
         run: |
           wheel="dist/tinyasr-${TINYASR_VERSION}-cp312-abi3-${WHEEL_PLATFORM}.whl"
-          mise install python@3.14.7
-          mise exec -- bash scripts/test-wheel.sh "$(mise where python)/bin/python" "$wheel"
-          mise exec -- bash scripts/test-wheel.sh "$(mise where python@3.14.7)/bin/python" "$wheel"
+          if [ "$RUNNER_OS" = Windows ]; then
+            mise install python@3.14.7
+            mise exec -- bash scripts/test-wheel.sh "$(mise where python)/Scripts/python.exe" "$wheel"
+            mise exec -- bash scripts/test-wheel.sh "$(mise where python@3.14.7)/Scripts/python.exe" "$wheel"
+          else
+            mise install python@3.14.7
+            mise exec -- bash scripts/test-wheel.sh "$(mise where python)/bin/python" "$wheel"
+            mise exec -- bash scripts/test-wheel.sh "$(mise where python@3.14.7)/bin/python" "$wheel"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.release-artifacts
         with:

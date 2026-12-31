@@ -226,6 +226,7 @@ class LocalTests(unittest.TestCase):
         self.assertEqual(fail.returncode, 1)
         self.assertEqual(fail.stderr, 'tinyasr: threads must be an integer from 1 to 64\n')
 
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'named pipes are POSIX-only')
     def test_named_pipe_is_not_a_model(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'model.tzf'
@@ -332,7 +333,14 @@ class InstalledSmoke(unittest.TestCase):
                 self.assertEqual(output['text'], wav.text)
                 self.assertEqual(output['pieces'][0]['words'][0]['start'], wav.pieces[0].words[0].start)
                 self.assertEqual(len(list(self.cache.iterdir())), 2)
-                interrupted = subprocess.run([sys.executable, '-c', '''
+
+    @unittest.skipUnless(hasattr(signal, 'SIGALRM'), 'interrupt test uses SIGALRM')
+    def test_interrupt_transcribe(self):
+        with patch.object(_models, 'user_cache_path', return_value=self.cache):
+            recognizer = _models._cached('ar', True)
+            vad = Path(self.cache) / 'silero_vad.onnx'
+            vad.write_bytes(gzip.decompress(_models._cached('silero_vad', True).read_bytes()))
+        interrupted = subprocess.run([sys.executable, '-c', '''
 import signal
 import sys
 from pathlib import Path
@@ -347,7 +355,7 @@ try:
 except KeyboardInterrupt:
     sys.exit(130)
 ''', str(FIXTURE), str(recognizer), str(vad)], capture_output=True, timeout=20)
-                self.assertEqual(interrupted.returncode, 130, interrupted.stderr.decode())
+        self.assertEqual(interrupted.returncode, 130, interrupted.stderr.decode())
 
     def test_stream(self):
         with patch.object(_models, 'user_cache_path', return_value=self.cache):
@@ -407,6 +415,7 @@ except KeyboardInterrupt:
                 capped.push(b'\x00' * 2)
             self.assertFalse(any(isinstance(e, Commit) for e in capped.finish()))
 
+    @unittest.skipUnless(hasattr(signal, 'SIGINT') and hasattr(signal, 'setitimer'), 'interrupt test needs SIGINT + setitimer')
     def test_stream_cli_flush_and_interrupt(self):
         with patch.object(_models, 'user_cache_path', return_value=self.cache):
             recognizer = _models._cached('ar', False)
@@ -449,6 +458,7 @@ except KeyboardInterrupt:
                     if child.poll() is None:
                         child.kill()
 
+    @unittest.skipUnless(hasattr(signal, 'SIGPIPE') and hasattr(signal, 'setitimer'), 'closed-stdout test relies on SIGPIPE')
     def test_stream_cli_closed_stdout(self):
         with patch.object(_models, 'user_cache_path', return_value=self.cache):
             recognizer = _models._cached('ar', False)
