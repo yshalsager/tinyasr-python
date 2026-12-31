@@ -86,3 +86,10 @@ def load(model: str | Path, vad: str | Path | None, offline: bool) -> tuple[byte
             raise ValueError(f'unknown model {model!r} or missing file; model IDs: {", ".join(MODEL_IDS)}')
     asr = _read(recognizer)
     return asr, _read(Path(vad) if vad is not None else _cached(VAD, offline))
+
+
+def load_detector(offline: bool) -> bytes:
+    try:
+        return _read(_cached(LID, offline))
+    except OSError as exc:
+        raise type(exc)(f'{exc}; pass a single language to do without language detection') from exc

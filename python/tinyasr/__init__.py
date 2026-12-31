@@ -2,11 +2,12 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Self
 
 from . import _audio, _models
-from ._native import NativeModel, NativeStream, StreamLimitError
+from ._native import NativeDetector, NativeModel, NativeStream, StreamLimitError
 
 __all__ = ['Commit', 'Language', 'Model', 'Partial', 'Piece', 'Result', 'Stream', 'StreamLimitError', 'Word']
 
@@ -109,27 +110,36 @@ class Model:
             raise ValueError('threads must be an integer from 1 to 64')
         asr_data, vad_data = _models.load(model, vad, offline)
         self._native = NativeModel(asr_data, vad_data, threads)
+        self._vad, self._offline, self._threads = vad_data, offline, threads
 
     @property
     def languages(self) -> tuple[str, ...]:
         return tuple(self._native.languages())
 
-    def _languages(self, language: str | Sequence[str] | None) -> list[str]:
-        languages = [language] if isinstance(language, str) else list(language or ())
+    @cached_property
+    def _detector(self) -> NativeDetector:
+        return NativeDetector(_models.load_detector(self._offline), self._vad, self._threads)
+
+    def _languages(self, language: str | Sequence[str] | None) -> tuple[list[str], NativeDetector | None]:
+        """The languages to choose from, and the detector if there is a choice it can hear."""
+        languages = [language] if isinstance(language, str) else list(language or self.languages)
         allowed = {code.lower() for code in self.languages}
         for code in languages:
             if code.lower() not in allowed:
                 raise ValueError(f'unsupported language {code!r}; model languages: {", ".join(self.languages)}')
-        return languages
+        # Variants of one language sound the same to the detector, except the two Kurdish ones.
+        bases = {code.lower().split('-')[0] for code in languages}
+        choice = len(bases) > 1 or (bases == {'ku'} and len(languages) > 1)
+        return languages, self._detector if choice else None
 
     def stream(self, *, language: str | Sequence[str] | None = None) -> Stream:
         """Start a live preview session accepting at most five minutes of audio."""
-        return Stream(self._native.stream(self._languages(language)))
+        return Stream(self._native.stream(*self._languages(language)))
 
     def transcribe(self, path: str | Path, *, language: str | Sequence[str] | None = None) -> Result:
         """Decode a local recording; timestamps are in seconds from its start."""
-        languages = self._languages(language)
+        languages, detector = self._languages(language)
         return Result(tuple(
             Piece(code, tuple(Word(*word) for word in words))
-            for code, words in self._native.transcribe(_audio.chunks(Path(path)), languages)
+            for code, words in self._native.transcribe(_audio.chunks(Path(path)), languages, detector)
         ))

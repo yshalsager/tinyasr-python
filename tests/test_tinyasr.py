@@ -345,7 +345,7 @@ pcm = b''.join(_audio.chunks(Path(sys.argv[1]))) * 40
 signal.signal(signal.SIGALRM, signal.default_int_handler)
 signal.setitimer(signal.ITIMER_REAL, 0.1)
 try:
-    model._native.transcribe([pcm], ['ar'])
+    model._native.transcribe([pcm], ['ar'], None)
 except KeyboardInterrupt:
     sys.exit(130)
 ''', str(FIXTURE), str(recognizer), str(vad)], capture_output=True, timeout=20)

@@ -9,9 +9,13 @@ use pyo3::{
     exceptions::{PyOSError, PyRuntimeError, PyValueError},
     prelude::*,
 };
-use tinyasr::{Event, Models, Options, SAMPLE_RATE, Session};
+use tinyasr::{Event, Models, SAMPLE_RATE};
 
-use crate::{Words, first, into_words};
+use crate::{
+    Words,
+    detect::{Languages, LiveEvents, LiveSession},
+    into_words,
+};
 
 pyo3::create_exception!(tinyasr, StreamLimitError, PyValueError);
 
@@ -25,7 +29,7 @@ enum Command {
     Finish,
 }
 
-type Request = (Command, mpsc::SyncSender<Result<Vec<Event>, String>>);
+type Request = (Command, mpsc::SyncSender<Result<LiveEvents, String>>);
 type Update = (&'static str, Words, Words, Option<String>);
 
 struct Worker {
@@ -52,19 +56,18 @@ impl Drop for NativeStream {
 }
 
 impl NativeStream {
-    pub(crate) fn start(model: Arc<Models>, languages: Vec<String>) -> PyResult<Self> {
+    pub(crate) fn start(model: Arc<Models>, languages: Languages) -> PyResult<Self> {
         let (tx, rx) = mpsc::sync_channel::<Request>(0);
         let thread = thread::Builder::new()
             .name("tinyasr-stream".into())
             .spawn(move || {
                 // The pinned Session borrows the model and cannot move between threads.
-                let mut session = Session::new(&model, first(&model, &languages), Options::default());
+                let mut session = LiveSession::new(&model, languages);
                 while let Ok((command, reply)) = rx.recv() {
-                    let events = match (&mut session, command) {
-                        (Err(reason), _) => Err(reason.clone()),
-                        (Ok(session), Command::Push(samples)) => Ok(session.push(&samples)),
-                        (Ok(session), Command::Finish) => {
-                            let _ = reply.send(Ok(session.finish()));
+                    let events = match command {
+                        Command::Push(samples) => session.push(samples),
+                        Command::Finish => {
+                            let _ = reply.send(session.finish());
                             break;
                         }
                     };
@@ -118,16 +121,18 @@ impl NativeStream {
             // Do not join an interrupted inference; dropping the channels lets it exit afterward.
             self.worker = None;
         }
-        Ok(result?
+        let (language, events) = result?;
+        let language = language.map(|code| ("language", vec![], vec![], Some(code)));
+        Ok(language
             .into_iter()
-            .filter_map(|event| match event {
+            .chain(events.into_iter().filter_map(|event| match event {
                 Event::Commit(words) => Some(("commit", into_words(words), vec![], None)),
                 Event::Partial { open, tail } => {
                     Some(("partial", into_words(open), into_words(tail), None))
                 }
                 // Only emitted with a tinypar paragraph model, which this binding never loads.
                 Event::Eou { .. } | Event::Replace(_) => None,
-            })
+            }))
             .collect())
     }
 }
