@@ -14,6 +14,9 @@ on:
 permissions:
   contents: read
 
+env:
+  MISE_ENV: ci  # mise.ci.toml
+
 jobs:
   wheel:
     strategy:

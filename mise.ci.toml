@@ -1,0 +1,3 @@
+# Loaded over mise.toml when MISE_ENV=ci: build and test on the oldest supported Python.
+[tools]
+python = '3.12.16'
