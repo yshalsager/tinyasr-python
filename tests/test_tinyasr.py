@@ -1,3 +1,4 @@
+import difflib
 import gzip
 import hashlib
 import io
@@ -22,6 +23,7 @@ from tinyasr import Commit, Language, Model, Partial, Piece, Result, Stream, Str
 from tinyasr.cli import main
 
 FIXTURE = Path(__file__).parent / 'fixtures' / 'arabic.wav'
+ENGLISH = FIXTURE.with_name('english.wav')
 
 
 def decode(path):
@@ -48,9 +50,9 @@ def transcode(path, codec):
         dest.mux(stream.encode(None))
 
 
-def fixture_pcm():
+def fixture_pcm(path=FIXTURE):
     resampler = av.AudioResampler(format='s16', layout='mono', rate=16_000)
-    with av.open(str(FIXTURE)) as source:
+    with av.open(str(path)) as source:
         frames = [f for audio in source.decode(audio=0) for f in resampler.resample(audio)]
     frames.extend(resampler.resample(None))
     pcm = b''.join(memoryview(f.planes[0])[:f.samples * 2] for f in frames)
@@ -249,8 +251,30 @@ class LocalTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Model(path, vad=path, offline=True)
 
+    def test_detector_only_for_a_choice_it_can_hear(self):
+        for codes, language, detects in (
+            (['ar', 'ar-EG'], None, False), (['uz-Latn', 'uz-Cyrl'], None, False), (['en', 'es'], None, True),
+            (['en', 'es'], 'ES', False), (['en', 'es'], ['es'], False), (['en', 'es', 'it'], ['it', 'EN'], True),
+            (['ku-Kurmanji', 'ku-Sorani'], None, True), (['ku-Kurmanji', 'ku-Sorani'], 'ku-Sorani', False),
+        ):
+            with (self.subTest(codes=codes, language=language), patch.object(_models, 'load', return_value=(b'', b'')),
+                  patch.object(_models, 'load_detector', return_value=b''), patch('tinyasr.NativeDetector') as detector,
+                  patch('tinyasr.NativeModel') as native):
+                native.return_value.languages.return_value = codes
+                Model('ar').stream(language=language)
+                languages, chosen = native.return_value.stream.call_args.args
+                self.assertEqual(languages, [language] if isinstance(language, str) else language or codes)
+                self.assertIs(chosen, detector.return_value if detects else None)
+                self.assertEqual(detector.called, detects)
+
 
 class CacheTests(unittest.TestCase):
+    def test_missing_detector_offline(self):
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.object(_models, 'user_cache_path', return_value=Path(directory)),
+              self.assertRaisesRegex(FileNotFoundError, 'tinylid.*offline mode.*pass a single language')):
+            _models.load_detector(True)
+
     def test_verification_and_recovery(self):
         data = b'valid bytes'
         digest = hashlib.sha256(data).hexdigest()
@@ -408,6 +432,47 @@ except KeyboardInterrupt:
             with self.assertRaises(StreamLimitError):
                 capped.push(b'\x00' * 2)
             self.assertFalse(any(isinstance(e, Commit) for e in capped.finish()))
+
+    def test_detection(self):
+        with patch.object(_models, 'user_cache_path', return_value=self.cache):
+            model = Model('en-es-it-pt', threads=2)
+            # Spanish first: English must come from detection, not from the fallback.
+            choice = ['es', 'en']
+            named = model.transcribe(ENGLISH, language='en')
+            self.assertTrue(named.text)
+            self.assertEqual(model.transcribe(ENGLISH, language=choice), named)
+
+        def live(pcm, language):
+            with model.stream(language=language) as stream:
+                pushed = [stream.push(pcm[i:i + 5120]) for i in range(0, len(pcm), 5120)]
+                last = stream.finish()
+            events = [event for update in (*pushed, last) for event in update]
+            text = ' '.join(w.text for e in events if isinstance(e, Commit) for w in e.words)
+            return pushed, last, [e for e in events if isinstance(e, Language)], text
+
+        pcm = fixture_pcm(ENGLISH)
+        _, _, languages, expected = live(pcm, 'en')
+        self.assertEqual(languages, [])
+        pushed, last, languages, text = live(pcm, choice)
+        self.assertEqual(languages, [Language('en')])
+        self.assertFalse(any(isinstance(event, Language) for event in last), 'not decided while live')
+        # The detector is unsure of synthetic speech, so nothing may be decided in the first 5 seconds.
+        self.assertFalse(any(pushed[:31]), 'decided without confidence')
+        # Live output varies a little between runs.
+        self.assertGreater(difflib.SequenceMatcher(None, text.split(), expected.split()).ratio(), 0.8)
+
+        # Too short to decide live: finish() does, and recognizes the held audio.
+        pushed, last, languages, text = live(pcm[:60_000], choice)
+        self.assertFalse(any(pushed))
+        self.assertEqual(last[0], Language('en'))
+        self.assertTrue(text)
+
+        # Without speech the first language is used.
+        _, _, languages, text = live(bytes(32_000 * 3), choice)
+        self.assertEqual((languages, text), ([Language('es')], ''))
+        pushed, _, languages, _ = live(bytes(32_000 * 31), choice)
+        self.assertEqual(languages, [Language('es')])
+        self.assertTrue(any(pushed), 'still waiting for speech after 30 seconds')
 
     def test_stream_cli_flush_and_interrupt(self):
         with patch.object(_models, 'user_cache_path', return_value=self.cache):
