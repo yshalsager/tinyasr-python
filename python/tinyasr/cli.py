@@ -52,7 +52,8 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument('--model', required=True, help=f'local path or model ID ({", ".join(MODEL_IDS)})')
         command.add_argument('--vad', help='local Silero VAD file (raw or gzip)')
         command.add_argument('--offline', action='store_true', help='never download models')
-        command.add_argument('--language', action='append', help='restrict recognition to this code (repeatable)')
+        command.add_argument('--language', action='append',
+                             help='language code; repeat to detect one among several (default: all of the model)')
         command.add_argument('--threads', type=int, default=1)
     args = parser.parse_args(argv)
     if args.command == 'models':

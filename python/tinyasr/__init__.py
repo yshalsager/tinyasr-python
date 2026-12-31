@@ -56,7 +56,7 @@ class Commit:
 
 @dataclass(frozen=True, slots=True)
 class Language:
-    """Recognition switched to this language."""
+    """The detected language, sent once. Not sent when there was nothing to detect."""
 
     code: str
 
@@ -133,11 +133,17 @@ class Model:
         return languages, self._detector if choice else None
 
     def stream(self, *, language: str | Sequence[str] | None = None) -> Stream:
-        """Start a live preview session accepting at most five minutes of audio."""
+        """Start a live preview session accepting at most five minutes of audio.
+
+        With several languages, events start once the first seconds of speech have decided which one is spoken.
+        """
         return Stream(self._native.stream(*self._languages(language)))
 
     def transcribe(self, path: str | Path, *, language: str | Sequence[str] | None = None) -> Result:
-        """Decode a local recording; timestamps are in seconds from its start."""
+        """Decode a local recording; timestamps are in seconds from its start.
+
+        The recording is recognized in one language. With several, its first minute decides which.
+        """
         languages, detector = self._languages(language)
         return Result(tuple(
             Piece(code, tuple(Word(*word) for word in words))
