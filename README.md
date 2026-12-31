@@ -25,7 +25,7 @@ Or install the library in a Python environment:
 pip install --only-binary=:all: tinyasr
 ```
 
-Wheels are also available from [GitHub Releases](https://github.com/yshalsager/tinyasr-python/releases/latest). Wheels support standard CPython 3.12+ on Linux x86-64 (glibc 2.28+) and macOS arm64 (14+). Both platforms are tested in CI on CPython 3.12 and 3.14. Wheel installs need neither Rust nor an FFmpeg executable.
+Wheels are also available from [GitHub Releases](https://github.com/yshalsager/tinyasr-python/releases/latest). Wheels support standard CPython 3.12+ on Linux x86-64 (glibc 2.28+), macOS arm64 (14+) and Windows x64. All three platforms are tested in CI on CPython 3.12 and 3.14. Wheel installs need neither Rust nor an FFmpeg executable.
 
 ## Usage
 

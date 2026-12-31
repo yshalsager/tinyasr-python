@@ -27,7 +27,12 @@ jobs:
             wheel-platform: manylinux_2_28_x86_64
           - os: macos-15
             wheel-platform: macosx_14_0_arm64
+          - os: windows-2025
+            wheel-platform: win_amd64
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,8 +57,8 @@ jobs:
         run: |
           mise run sdist
           mise run linux-wheel
-      - name: Build macOS arm64 wheel from the sdist
-        if: runner.os == 'macOS'
+      - name: Build macOS or Windows wheel from the sdist
+        if: runner.os != 'Linux'
         run: mise run build
       - name: Test installed wheels outside the checkout
         env:

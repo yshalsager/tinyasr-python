@@ -24,6 +24,7 @@ from tinyasr.cli import main
 
 FIXTURE = Path(__file__).parent / 'fixtures' / 'arabic.wav'
 ENGLISH = FIXTURE.with_name('english.wav')
+posix = unittest.skipUnless(os.name == 'posix', 'needs POSIX signals or pipes')
 
 
 def decode(path):
@@ -33,7 +34,7 @@ def decode(path):
 def cli(*args, env=None, command='transcribe'):
     return subprocess.run(
         [str(Path(sys.executable).with_name('tinyasr')), command, *map(str, args)],
-        capture_output=True, text=True, env=env, timeout=30,
+        capture_output=True, encoding='utf-8', env=env, timeout=30,
     )
 
 
@@ -230,6 +231,7 @@ class LocalTests(unittest.TestCase):
         self.assertEqual(fail.returncode, 1)
         self.assertEqual(fail.stderr, 'tinyasr: threads must be an integer from 1 to 64\n')
 
+    @posix
     def test_named_pipe_is_not_a_model(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'model.tzf'
@@ -357,7 +359,11 @@ class InstalledSmoke(unittest.TestCase):
                 output = json.loads(command.stdout)
                 self.assertEqual(output['text'], wav.text)
                 self.assertEqual(output['pieces'][0]['words'][0]['start'], wav.pieces[0].words[0].start)
+                plain = cli(FIXTURE, '--model', recognizer, '--vad', vad, '--offline')
+                self.assertEqual((plain.returncode, plain.stdout), (0, wav.text + '\n'), plain.stderr)
                 self.assertEqual(len(list(self.cache.iterdir())), 2)
+                if os.name != 'posix':
+                    return  # The interrupt below needs SIGALRM.
                 interrupted = subprocess.run([sys.executable, '-c', '''
 import signal
 import sys
@@ -474,6 +480,7 @@ except KeyboardInterrupt:
         self.assertEqual(languages, [Language('es')])
         self.assertTrue(any(pushed), 'still waiting for speech after 30 seconds')
 
+    @posix
     def test_stream_cli_flush_and_interrupt(self):
         with patch.object(_models, 'user_cache_path', return_value=self.cache):
             recognizer = _models._cached('ar', False)
@@ -516,6 +523,7 @@ except KeyboardInterrupt:
                     if child.poll() is None:
                         child.kill()
 
+    @posix
     def test_stream_cli_closed_stdout(self):
         with patch.object(_models, 'user_cache_path', return_value=self.cache):
             recognizer = _models._cached('ar', False)
@@ -566,6 +574,7 @@ stream.push(bytes(640))
 stream.close()
 ''')
 
+    @posix
     def test_interrupt_stream_finish(self):
         self.run_stream_subprocess('''
 import signal

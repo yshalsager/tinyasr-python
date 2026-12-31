@@ -88,6 +88,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         print(json.dumps({'text': result.text, **asdict(result)}))
     else:
+        if sys.platform == 'win32':
+            # Redirected output defaults to a legacy code page that cannot hold most languages.
+            sys.stdout.reconfigure(encoding='utf-8')
         print(result.text)
     return 0
 
