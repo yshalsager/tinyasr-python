@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-rev=b96f6cd1c8d98f86b74098f58cad70a89b64b7c6
+rev=c2e03f26442ab2e4b9e14c3919a85eede2f86d84
 dest=vendor/tinyasr
 verify() {
     if [[ ${1:-} != --verify ]]; then return; fi
@@ -22,7 +22,7 @@ for path in sorted(root.rglob('*')):
         # Maturin adds this field when packaging the upstream crate in the sdist.
         data = data.replace(b'\nreadme = "README.md"\n', b'\n', 1)
     digest.update(name.encode() + b'\0' + hashlib.sha256(data).digest())
-if digest.hexdigest() != '7067b8700bc984b6e0830487985a718077b389f975854364609cf57460baa3d3':
+if digest.hexdigest() != '564f87a40e841c308b36db84156cf27c5939f825eabe597e7ac387df6a700f44':
     sys.exit(f'{root} does not match the pinned TinyASR source. Move it out of the way and retry.')
 PY
 }
@@ -47,7 +47,8 @@ git -C "$work/upstream" sparse-checkout set --no-cone /Cargo.toml /LICENSE /READ
 git -C "$work/upstream" checkout --quiet --detach "$rev"
 
 mkdir "$work/source"
-git -C "$work/upstream" archive "$rev" Cargo.toml LICENSE README.md include src | tar -xf - -C "$work/source"
+# -m: archive files carry the commit date, which cargo would take for older than an existing build.
+git -C "$work/upstream" archive "$rev" Cargo.toml LICENSE README.md include src | tar -xmf - -C "$work/source"
 printf '%s\n' "$rev" > "$work/source/.upstream-revision"
 mv "$work/source" "$dest"
 verify "$@"

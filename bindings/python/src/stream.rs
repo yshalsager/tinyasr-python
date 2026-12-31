@@ -11,7 +11,7 @@ use pyo3::{
 };
 use tinyasr::{Event, Models, Options, SAMPLE_RATE, Session};
 
-use crate::{Words, into_words};
+use crate::{Words, first, into_words};
 
 pyo3::create_exception!(tinyasr, StreamLimitError, PyValueError);
 
@@ -25,7 +25,7 @@ enum Command {
     Finish,
 }
 
-type Request = (Command, mpsc::SyncSender<Vec<Event>>);
+type Request = (Command, mpsc::SyncSender<Result<Vec<Event>, String>>);
 type Update = (&'static str, Words, Words, Option<String>);
 
 struct Worker {
@@ -58,13 +58,13 @@ impl NativeStream {
             .name("tinyasr-stream".into())
             .spawn(move || {
                 // The pinned Session borrows the model and cannot move between threads.
-                let codes: Vec<_> = languages.iter().map(String::as_str).collect();
-                let mut session = Session::new(&model, &codes, Options::default());
+                let mut session = Session::new(&model, first(&model, &languages), Options::default());
                 while let Ok((command, reply)) = rx.recv() {
-                    let events = match command {
-                        Command::Push(samples) => session.push(&samples),
-                        Command::Finish => {
-                            let _ = reply.send(session.finish());
+                    let events = match (&mut session, command) {
+                        (Err(reason), _) => Err(reason.clone()),
+                        (Ok(session), Command::Push(samples)) => Ok(session.push(&samples)),
+                        (Ok(session), Command::Finish) => {
+                            let _ = reply.send(Ok(session.finish()));
                             break;
                         }
                     };
@@ -108,7 +108,7 @@ impl NativeStream {
                 let status = py.detach(move || rx.recv_timeout(SIGNAL_POLL));
                 py.check_signals()?;
                 match status {
-                    Ok(events) => return Ok(events),
+                    Ok(events) => return events.map_err(PyValueError::new_err),
                     Err(mpsc::RecvTimeoutError::Timeout) => continue,
                     Err(mpsc::RecvTimeoutError::Disconnected) => return Err(failed()),
                 }
@@ -125,7 +125,6 @@ impl NativeStream {
                 Event::Partial { open, tail } => {
                     Some(("partial", into_words(open), into_words(tail), None))
                 }
-                Event::Language(code) => Some(("language", vec![], vec![], Some(code))),
                 // Only emitted with a tinypar paragraph model, which this binding never loads.
                 Event::Eou { .. } | Event::Replace(_) => None,
             })

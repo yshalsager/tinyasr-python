@@ -18,6 +18,11 @@ fn into_words(words: Vec<Word>) -> Words {
         .collect()
 }
 
+/// The engine recognizes in exactly one language; no choice means the model's first.
+pub(crate) fn first<'a>(model: &'a Models, languages: &'a [String]) -> &'a str {
+    languages.first().map_or_else(|| model.langs()[0], String::as_str)
+}
+
 #[pyclass(frozen)]
 struct NativeModel(Arc<Models>);
 
@@ -47,8 +52,8 @@ impl NativeModel {
         chunks: &Bound<'_, PyAny>,
         languages: Vec<String>,
     ) -> PyResult<Vec<Piece>> {
-        let languages: Vec<_> = languages.iter().map(String::as_str).collect();
-        let mut transcription = Transcription::new(&self.0, &languages, DEFAULT_BEAM);
+        let mut transcription = Transcription::new(&self.0, first(&self.0, &languages), DEFAULT_BEAM)
+            .map_err(PyValueError::new_err)?;
         let mut pieces = Vec::new();
         for chunk in chunks.try_iter()? {
             let chunk = chunk?;
