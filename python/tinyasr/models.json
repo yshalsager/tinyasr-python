@@ -192,6 +192,12 @@
     "size": 36804890,
     "sha256": "eb8454822468b5d6b84846cd51ad92b1714278d435cefb818f8b43de68916e5c"
   },
+  "tinylid": {
+    "format": "TLID",
+    "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/b96f6cd1c8d98f86b74098f58cad70a89b64b7c6/models/tinylid.bin.gz",
+    "size": 3878012,
+    "sha256": "3c5a84e8ef21c8245f07a9fe1f3ea2c0bf1366b2a2db7ecc26668d491ecf8e79"
+  },
   "tk": {
     "format": "TZF7",
     "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/b96f6cd1c8d98f86b74098f58cad70a89b64b7c6/models/tk.tzf.gz",

@@ -12,7 +12,8 @@ from platformdirs import user_cache_path
 
 ASSETS = json.loads(files(__package__).joinpath('models.json').read_text(encoding='utf-8'))
 VAD = 'silero_vad'
-MODEL_IDS = tuple(name for name in ASSETS if name != VAD)
+LID = 'tinylid'
+MODEL_IDS = tuple(name for name in ASSETS if name not in (VAD, LID))
 
 
 class _HTTPSRedirects(HTTPRedirectHandler):

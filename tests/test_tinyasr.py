@@ -123,6 +123,8 @@ class LocalTests(unittest.TestCase):
         self.assertEqual(set(models), set(_models.ASSETS))
         self.assertEqual(models['ar'], ('TZF7', '-', _models.ASSETS['ar']['sha256']))
         self.assertEqual(models['silero_vad'], ('ONNX', '6.3', _models.ASSETS['silero_vad']['sha256']))
+        self.assertEqual(models['tinylid'], ('TLID', '-', _models.ASSETS['tinylid']['sha256']))
+        self.assertTrue({'silero_vad', 'tinylid'}.isdisjoint(_models.MODEL_IDS))
 
     def test_join(self):
         result = Result((Piece('zh', (Word('你好', 0, 1, False), Word('。', 1, 2, True))),))
