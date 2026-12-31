@@ -51,7 +51,22 @@ for word in result.words:
     print(word.start, word.end, word.text)
 ```
 
-Reuse a `Model` to transcribe more files without reloading it. Set `language` to a code or a list of codes to restrict recognition. File transcription reads the first audio stream and buffers the whole recording in memory. Remote URLs are not supported.
+Reuse a `Model` to transcribe more files without reloading it. File transcription reads the first audio stream and decodes it as it goes, so long recordings do not fill memory. Remote URLs are not supported.
+
+### Choosing the language
+
+Each recording is recognized in one language. Set `language` (`--language`) to its code if you know it: `model.languages` lists the codes, and results start sooner. Otherwise TinyASR detects it among the codes you list, or among all of the model's:
+
+```python
+model = Model('en-es-it-pt')
+print(model.transcribe('talk.mp3').pieces[0].language)
+model.transcribe('talk.mp3', language=['en', 'es'])  # On the command line: --language en --language es
+```
+
+- A file's first minute decides its language. A live session usually decides after 2 to 6 seconds of audio, or later if nobody speaks. Without speech, the first language listed is used.
+- A recording that switches languages is still recognized in the one detected. Split it to transcribe each part in its own language.
+- Variants of one language, such as `ar-EG` and `ar-MA`, sound the same to the detector: the first listed is used. It does tell the two Kurdish languages apart, less reliably than others.
+- Detection downloads a small extra model (4 MB) on first use. Offline without it, pass a single language.
 
 ### Live preview: CLI and Python
 
@@ -61,7 +76,7 @@ The CLI accepts raw 16 kHz mono signed 16-bit little-endian PCM on stdin and emi
 tinyasr stream --model ar --language ar --offline < audio.pcm
 ```
 
-Events have a `type` of `partial` (`open`, `tail`), `commit` (`words`), or `language` (`code`). A partial replaces the current draft; a commit adds final words. EOF flushes final words, and Ctrl+C cancels without flushing. If the input exceeds five minutes, the CLI transcribes and flushes exactly the first five minutes, reports the limit on stderr, and exits nonzero. WAV and Opus files require `tinyasr transcribe` instead.
+Events have a `type` of `partial` (`open`, `tail`), `commit` (`words`), or `language` (`code`, the detected language). A partial replaces the current draft; a commit adds final words. EOF flushes final words, and Ctrl+C cancels without flushing. If the input exceeds five minutes, the CLI transcribes and flushes exactly the first five minutes, reports the limit on stderr, and exits nonzero. WAV and Opus files require `tinyasr transcribe` instead.
 
 Use `Model.stream()` when your application supplies audio as it arrives. Pass raw 16 kHz mono signed 16-bit little-endian PCM as `bytes`, not a WAV or Opus file. The preview accepts up to one second per `push()` and five minutes per session. A chunk that would cross the limit is rejected in full; you can still call `finish()` to flush the accepted audio.
 
@@ -90,13 +105,13 @@ with model.stream(language='ar') as stream, open('audio.pcm', 'rb') as audio:
             print(event.words)
 ```
 
-`Language` events report language switches. Word timestamps are relative to the first input sample. Leaving the context without `finish()` cancels the recording. When using subprocesses, create the model and stream in the child rather than inheriting them through a fork. The CLI does not capture from a microphone directly.
+A `Language` event reports the detected language, once; nothing else arrives before it. The audio held until then is recognized in one go, so the `push()` that settles the language can take a second or two. Naming a single language avoids both. Word timestamps are relative to the first input sample. Leaving the context without `finish()` cancels the recording. When using subprocesses, create the model and stream in the child rather than inheriting them through a fork. The CLI does not capture from a microphone directly.
 
 ### Models and offline use
 
-The first time you load a model by ID, TinyASR downloads the selected recognizer and shared Silero voice activity model. Later runs reuse the checksum-verified cache. `tinyasr models` lists the pinned files without downloading them. Labels such as `TZF7` describe the file format, not the version of the trained weights. The SHA-256 identifies the exact compressed file.
+The first time you load a model by ID, TinyASR downloads the selected recognizer and shared Silero voice activity model. If it has to detect the language, it also downloads the shared tinylid detector. Later runs reuse the checksum-verified cache. `tinyasr models` lists the pinned files without downloading them. Labels such as `TZF7` describe the file format, not the version of the trained weights. The SHA-256 identifies the exact compressed file.
 
-Use `--offline` on the command line or `offline=True` in Python to prevent downloads. If you use a model ID, both files must already be in the verified cache. To skip the cache entirely, pass both local files, raw or gzip-compressed. Only use trusted local model files.
+Use `--offline` on the command line or `offline=True` in Python to prevent downloads. If you use a model ID, both files must already be in the verified cache, and so must the detector if you leave the language open. To skip the cache entirely, pass both local files, raw or gzip-compressed. Only use trusted local model files.
 
 ```sh
 tinyasr transcribe lecture.wav --model ./ar.tzf.gz --vad ./silero_vad.onnx --offline
@@ -128,4 +143,4 @@ mise pins Rust, Python, and uv. The first run fetches the pinned Rust source; uv
 
 ## License
 
-[GPL-3.0-or-later](LICENSE), matching the [upstream TinyASR engine](https://github.com/dkaraush/tinyasr). See [NOTICE.md](NOTICE.md) for source and model attribution, including Silero VAD.
+[GPL-3.0-or-later](LICENSE). The [upstream TinyASR engine](https://github.com/dkaraush/tinyasr) and its models are Apache-2.0. See [NOTICE.md](NOTICE.md) for source and model attribution, including Silero VAD.
